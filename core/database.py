@@ -139,6 +139,10 @@ CREATE TABLE IF NOT EXISTS vm_channels (
     channel_id INTEGER PRIMARY KEY,
     guild_id INTEGER, owner_id INTEGER
 );
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
 CREATE TABLE IF NOT EXISTS mutes (
     guild_id INTEGER, user_id INTEGER, until INTEGER,
     PRIMARY KEY (guild_id, user_id)
@@ -171,6 +175,25 @@ class Database:
         self.conn = await aiosqlite.connect(self.path)
         self.conn.row_factory = aiosqlite.Row
         await self.conn.executescript(SCHEMA)
+        await self.conn.commit()
+        await self._migrate_old_prefix()
+
+    async def _migrate_old_prefix(self):
+        """Eenmalig: servers met de oude standaard-prefix ',' krijgen de nieuwe standaard (bv. '.')."""
+        if config.DEFAULT_PREFIX == ",":
+            return
+        done = await self.fetchone("SELECT value FROM meta WHERE key = 'prefix_migrated'")
+        if done:
+            return
+        rows = await self.fetchall("SELECT guild_id, data FROM guild_settings")
+        for row in rows:
+            data = json.loads(row["data"])
+            if data.get("prefix") == ",":
+                data["prefix"] = config.DEFAULT_PREFIX
+                await self.conn.execute(
+                    "UPDATE guild_settings SET data = ? WHERE guild_id = ?", (json.dumps(data), row["guild_id"])
+                )
+        await self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('prefix_migrated', '1')")
         await self.conn.commit()
 
     async def close(self):
