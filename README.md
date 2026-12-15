@@ -16,6 +16,7 @@ Alles-in-één bot met prefix `.` en een eigen web dashboard.
 | 🔊 VoiceMaster | join-to-create met het paneel uit je voorbeeld (lock, unlock, ghost, reveal, claim, disconnect, music mode, info, +/−) en `.vm` commands |
 | 🎙️ Whisper | spraakberichten → tekst (`.transcribe` of automatisch) + `.whisper @user tekst` anoniem fluisteren (staff ziet het in de mod-log) |
 | 🧠 AI chat | beantwoordt vragen, praat mee bij een mention of reply en (optioneel) uit zichzelf in gekozen kanalen. Leest mee en leert de stijl/slang van je server |
+| 🎰 Spellen | `.roulette 10k red` met een wiel-afbeelding (red/black/green, even/odd, low/high, dozens, of een getal), `.mines 10k 3` met knoppen en cash out. Saldo per server: `.balance`, `.daily`, `.give`, en `.addmoney` voor admins |
 | 🌐 Dashboard | login met Discord, alle modules instellen, panelen versturen, giveaways starten, staff leaderboard |
 
 ---
