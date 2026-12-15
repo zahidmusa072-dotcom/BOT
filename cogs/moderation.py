@@ -2,7 +2,7 @@ import json
 from datetime import timedelta
 
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from core.utils import embed, err, fmt_duration, hierarchy_check, now, ok, parse_duration
 
@@ -14,6 +14,10 @@ class Moderation(commands.Cog):
         self.bot = bot
         self.snipes: dict[int, list[dict]] = {}
         self.editsnipes: dict[int, list[dict]] = {}
+        self.unmuter.start()
+
+    def cog_unload(self):
+        self.unmuter.cancel()
 
     async def modlog(self, guild: discord.Guild, action: str, target, moderator, reason: str = None, extra: str = None):
         s = await self.bot.db.get(guild.id)
@@ -93,7 +97,7 @@ class Moderation(commands.Cog):
         await self.modlog(ctx.guild, "Kick", member, ctx.author, reason)
 
     # ---------------- timeout ----------------
-    @commands.command(aliases=["mute", "to"])
+    @commands.command(aliases=["to"])
     @commands.guild_only()
     @commands.has_permissions(moderate_members=True)
     @commands.bot_has_permissions(moderate_members=True)
@@ -111,7 +115,7 @@ class Moderation(commands.Cog):
         await ctx.send(embed=ok(f"**{member}** heeft een timeout van **{fmt_duration(seconds)}**."))
         await self.modlog(ctx.guild, "Timeout", member, ctx.author, reason, f"Duur: {fmt_duration(seconds)}")
 
-    @commands.command(aliases=["unmute", "uto"])
+    @commands.command(aliases=["uto"])
     @commands.guild_only()
     @commands.has_permissions(moderate_members=True)
     async def untimeout(self, ctx, member: discord.Member, *, reason: str = None):
@@ -119,6 +123,82 @@ class Moderation(commands.Cog):
         await member.timeout(None, reason=f"{ctx.author}: {reason or 'geen reden'}")
         await ctx.send(embed=ok(f"Timeout van **{member}** is verwijderd."))
         await self.modlog(ctx.guild, "Untimeout", member, ctx.author, reason)
+
+    # ---------------- mute (met de Muted rol van .setup mute) ----------------
+    @commands.command()
+    @commands.guild_only()
+    @commands.has_permissions(moderate_members=True)
+    @commands.bot_has_permissions(manage_roles=True)
+    async def mute(self, ctx, member: discord.Member, duration: str = None, *, reason: str = None):
+        """Mute iemand met de Muted rol. Voorbeeld: .mute @user 1h spam (zonder tijd = tot .unmute)"""
+        s = await self.bot.db.get(ctx.guild.id)
+        role = ctx.guild.get_role(s["mute_role"] or 0)
+        if not role:
+            return await ctx.send(embed=err(f"Mute is niet ingesteld. Gebruik `{ctx.clean_prefix}setup mute`."))
+        seconds = parse_duration(duration) if duration else None
+        if duration and seconds is None:
+            reason = f"{duration} {reason or ''}".strip()
+        if not await hierarchy_check(ctx, member):
+            return
+        await member.add_roles(role, reason=f"{ctx.author}: {reason or 'geen reden'}")
+        until = now() + seconds if seconds else 0
+        await self.bot.db.execute(
+            "INSERT OR REPLACE INTO mutes (guild_id, user_id, until) VALUES (?, ?, ?)", ctx.guild.id, member.id, until
+        )
+        how = f"voor **{fmt_duration(seconds)}**" if seconds else "tot iemand hem unmute"
+        await ctx.send(embed=ok(f"**{member}** is gemute {how}."))
+        await self.modlog(ctx.guild, "Mute", member, ctx.author, reason, f"Duur: {fmt_duration(seconds)}" if seconds else "Duur: onbeperkt")
+
+    @commands.command()
+    @commands.guild_only()
+    @commands.has_permissions(moderate_members=True)
+    @commands.bot_has_permissions(manage_roles=True)
+    async def unmute(self, ctx, member: discord.Member, *, reason: str = None):
+        """Haal de Muted rol weg (en een eventuele timeout)."""
+        s = await self.bot.db.get(ctx.guild.id)
+        role = ctx.guild.get_role(s["mute_role"] or 0)
+        if role and role in member.roles:
+            await member.remove_roles(role, reason=f"{ctx.author}: {reason or 'geen reden'}")
+        if member.is_timed_out():
+            await member.timeout(None, reason=f"{ctx.author}: {reason or 'geen reden'}")
+        await self.bot.db.execute("DELETE FROM mutes WHERE guild_id = ? AND user_id = ?", ctx.guild.id, member.id)
+        await ctx.send(embed=ok(f"**{member}** is niet meer gemute."))
+        await self.modlog(ctx.guild, "Unmute", member, ctx.author, reason)
+
+    @tasks.loop(seconds=30)
+    async def unmuter(self):
+        rows = await self.bot.db.fetchall("SELECT guild_id, user_id FROM mutes WHERE until > 0 AND until <= ?", now())
+        for row in rows:
+            guild = self.bot.get_guild(row["guild_id"])
+            await self.bot.db.execute("DELETE FROM mutes WHERE guild_id = ? AND user_id = ?", row["guild_id"], row["user_id"])
+            if not guild:
+                continue
+            s = await self.bot.db.get(guild.id)
+            role = guild.get_role(s["mute_role"] or 0)
+            member = guild.get_member(row["user_id"])
+            if role and member and role in member.roles:
+                try:
+                    await member.remove_roles(role, reason="Mute verlopen")
+                except discord.HTTPException:
+                    pass
+
+    @unmuter.before_loop
+    async def before_unmuter(self):
+        await self.bot.wait_until_ready()
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        """Wie gemute de server verlaat en terugkomt, blijft gemute."""
+        row = await self.bot.db.fetchone("SELECT until FROM mutes WHERE guild_id = ? AND user_id = ?", member.guild.id, member.id)
+        if not row or (row["until"] and row["until"] <= now()):
+            return
+        s = await self.bot.db.get(member.guild.id)
+        role = member.guild.get_role(s["mute_role"] or 0)
+        if role:
+            try:
+                await member.add_roles(role, reason="Was nog gemute")
+            except discord.HTTPException:
+                pass
 
     # ---------------- warnings ----------------
     @commands.command()
@@ -319,7 +399,7 @@ class Moderation(commands.Cog):
         s = await self.bot.db.get(ctx.guild.id)
         role = ctx.guild.get_role(s["jail_role"] or 0)
         if not role:
-            return await ctx.send(embed=err(f"Jail is niet ingesteld. Gebruik `{ctx.clean_prefix}setupjail`."))
+            return await ctx.send(embed=err(f"Jail is niet ingesteld. Gebruik `{ctx.clean_prefix}setup jail`."))
         if not await hierarchy_check(ctx, member):
             return
         keep = [r for r in member.roles if r.is_default() or r.managed or r.is_premium_subscriber()]

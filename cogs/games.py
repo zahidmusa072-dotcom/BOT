@@ -4,6 +4,7 @@ Commands: cash, daily, give, addmoney, roulette, mines.
 Alle bedragen zijn cash; het icoon is de paarse brief (CASH_EMOJI of de app-emoji "purple_note").
 """
 import asyncio
+import functools
 import io
 import logging
 import math
@@ -188,13 +189,12 @@ def render_note_emoji(size: int = 128) -> bytes:
     return buf.getvalue()
 
 
-def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, result: int, balance: int, history: list[int]) -> io.BytesIO:
-    S = 2  # supersampling voor zachte randen
-    W, H = 1040, 560
-    img = Image.new("RGB", (W * S, H * S), INK)
+@functools.lru_cache(maxsize=37)
+def _wheel(win: int) -> "Image.Image":
+    """Het wiel voor één winnend nummer (560x560). Gecachet, zodat een spin geen wiel opnieuw tekent."""
+    S = 2
+    img = Image.new("RGB", (560 * S, 560 * S), INK)
     d = ImageDraw.Draw(img)
-
-    # --- wiel ---
     cx, cy, n = 280 * S, 280 * S, len(WHEEL)
     step = 360 / n
     off = -WHEEL.index(win) * step
@@ -237,9 +237,17 @@ def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, 
     d.ellipse([cx - 9 * S, by - 9 * S, cx + 9 * S, by + 9 * S], fill=(244, 244, 245), outline=INK, width=2 * S)
     top = cy - 240 * S
     d.polygon([(cx - 13 * S, top), (cx + 13 * S, top), (cx, top + 24 * S)], fill=LIME, outline=INK, width=2 * S)
+    return img.resize((560, 560), Image.LANCZOS)
 
-    # --- rechterpaneel ---
-    x0, x1 = 564 * S, (W - 40) * S
+
+def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, result: int, balance: int, history: list[int]) -> io.BytesIO:
+    S = 2  # supersampling voor zachte randen (alleen het paneel; het wiel komt uit de cache)
+    PW, H = 480, 560
+    panel = Image.new("RGB", (PW * S, H * S), INK)
+    d = ImageDraw.Draw(panel)
+    hub = {"red": RED, "black": CHIP, "green": GREEN}[color_of(win)]
+
+    x0, x1 = 4 * S, (PW - 40) * S
     y = 40 * S
     d.rounded_rectangle([x0, y, x0 + 30 * S, y + 30 * S], radius=9 * S, fill=LIME)
     d.text((x0 + 15 * S, y + 15 * S), "S", font=_font(18 * S), fill=INK, anchor="mm")
@@ -258,7 +266,6 @@ def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, 
         props.append("1–18" if win <= 18 else "19–36")
     d.text((x0 + 110 * S, y + 66 * S), " · ".join(props) or "House number", font=_font(15 * S, bold=False), fill=MUTED, anchor="lm")
 
-    # kaart met inzet / resultaat / saldo, elk bedrag met de paarse brief
     y = 250 * S
     d.rounded_rectangle([x0, y, x1, y + 150 * S], radius=16 * S, fill=PANEL, outline=BORDER, width=S)
     small, mid = _font(15 * S, bold=False), _font(15 * S)
@@ -267,14 +274,12 @@ def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, 
     def amount(right: float, cy_: float, text: str, font, color, note_w: float):
         tw = d.textlength(text, font=font)
         d.text((right, cy_), text, font=font, fill=color, anchor="rm")
-        nx = right - tw - 8 * S - note_w
-        draw_note(d, nx, cy_ - note_w * 7 / 22, note_w)
-        return nx
+        draw_note(d, right - tw - 8 * S - note_w, cy_ - note_w * 7 / 22, note_w)
 
     d.text((px0, y + 30 * S), "Bet", font=small, fill=MUTED, anchor="lm")
     chip = f"{bet_label} · {mult}x"
     cw = d.textlength(chip, font=_font(12 * S)) + 18 * S
-    d.rounded_rectangle([px1 - cw, y + 30 * S - 11 * S, px1, y + 30 * S + 11 * S], radius=11 * S, fill=CHIP)
+    d.rounded_rectangle([px1 - cw, y + 19 * S, px1, y + 41 * S], radius=11 * S, fill=CHIP)
     d.text((px1 - cw / 2, y + 30 * S), chip, font=_font(12 * S), fill=TEXT, anchor="mm")
     amount(px1 - cw - 8 * S, y + 30 * S, fmt(bet), mid, TEXT, 20 * S)
     d.line([(px0, y + 54 * S), (px1, y + 54 * S)], fill=BORDER, width=S)
@@ -284,7 +289,6 @@ def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, 
     d.text((px0, y + 124 * S), "Balance", font=small, fill=MUTED, anchor="lm")
     amount(px1, y + 124 * S, fmt(balance), mid, TEXT, 18 * S)
 
-    # laatste spins
     y = 446 * S
     d.text((x0, y), "LAST SPINS", font=_font(12 * S), fill=MUTED, anchor="lt")
     y += 24 * S
@@ -296,15 +300,17 @@ def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, 
         d.rounded_rectangle([bx, y, bx + 40 * S, y + 40 * S], radius=10 * S, fill=c)
         d.text((bx + 20 * S, y + 20 * S), str(num), font=_font(15 * S), fill=(255, 255, 255), anchor="mm")
 
-    img = img.resize((W, H), Image.LANCZOS)
+    img = Image.new("RGB", (1040, H), INK)
+    img.paste(_wheel(win), (0, 0))
+    img.paste(panel.resize((PW, H), Image.LANCZOS), (560, 0))
     buf = io.BytesIO()
-    img.save(buf, "PNG", optimize=True)
+    img.save(buf, "PNG", compress_level=1)
     buf.seek(0)
     return buf
 
 
-# ---------------- mines ----------------
-class MinesView(discord.ui.View):
+# ---------------- mines (Components V2) ----------------
+class MinesView(discord.ui.LayoutView):
     def __init__(self, cog: "Games", ctx: commands.Context, bet: int, mines: int):
         super().__init__(timeout=MINES_TIMEOUT)
         self.cog, self.ctx, self.bet, self.mines = cog, ctx, bet, mines
@@ -312,10 +318,7 @@ class MinesView(discord.ui.View):
         self.opened: list[int] = []
         self.state = "play"  # play | lost | won
         self.message: discord.Message | None = None
-        for i in range(MINES_TILES):
-            self.add_item(TileButton(i))
-        self.add_item(CashoutButton(cog.cash_partial()))
-        self.refresh()
+        self.build()
 
     @property
     def safe(self) -> int:
@@ -325,50 +328,64 @@ class MinesView(discord.ui.View):
     def payout(self) -> int:
         return int(self.bet * mines_multiplier(self.safe, self.mines))
 
-    def refresh(self):
+    def tile(self, i: int) -> discord.ui.Button:
         done = self.state != "play"
-        for item in self.children:
-            if isinstance(item, TileButton):
-                i = item.index
-                shown = i in self.opened or done
-                item.disabled = shown or done
-                if not shown:
-                    item.style, item.emoji, item.label = discord.ButtonStyle.secondary, None, "​"
-                elif i in self.mine_set:
-                    item.style, item.emoji, item.label = discord.ButtonStyle.danger, "💣", None
-                else:
-                    item.style, item.emoji, item.label = discord.ButtonStyle.success, "💎", None
-                if done and i not in self.opened:  # na afloop: zichtbaar maar grijs
-                    item.style = discord.ButtonStyle.secondary
-            elif isinstance(item, CashoutButton):
-                if self.state == "won":
-                    item.label, item.style = f"Won {fmt(self.payout)}", discord.ButtonStyle.success
-                elif self.state == "lost":
-                    item.label, item.style = f"Lost {fmt(self.bet)}", discord.ButtonStyle.danger
-                else:
-                    item.label, item.style = f"Cash out {fmt(self.payout)}", discord.ButtonStyle.success
-                item.disabled = done or self.safe == 0
+        shown = i in self.opened or done
+        b = discord.ui.Button(style=discord.ButtonStyle.secondary, label="​", disabled=shown)
+        if shown:
+            b.label = None
+            b.emoji = "💣" if i in self.mine_set else "💎"
+            if i in self.opened:
+                b.style = discord.ButtonStyle.danger if i in self.mine_set else discord.ButtonStyle.success
 
-    def build_embed(self) -> discord.Embed:
-        e_ = self.cog.cash_emoji
+        async def click(interaction: discord.Interaction, i=i):
+            await self.open_tile(interaction, i)
+
+        b.callback = click
+        return b
+
+    def build(self):
+        e = self.cog.cash_emoji
+        done = self.state != "play"
         status = {"play": "In play", "lost": "Busted", "won": "Cashed out"}[self.state]
         color = {"play": C_LIME, "lost": C_RED, "won": C_GREEN}[self.state]
         mult = 0 if self.state == "lost" else mines_multiplier(self.safe, self.mines)
         profit = -self.bet if self.state == "lost" else self.payout - self.bet
-        e = discord.Embed(title="Mines", description=f"{MINES_TILES} tiles · {self.mines} mines · **{status}**", color=color)
-        e.add_field(name="Bet", value=f"{e_} {fmt(self.bet)}")
-        e.add_field(name="Multiplier", value=f"x{mult:.2f}")
-        e.add_field(name="Profit", value=f"{e_} {'+' if profit >= 0 else '−'}{fmt(abs(profit))}")
+        sign = "+" if profit >= 0 else "−"
+
+        self.clear_items()
+        box = discord.ui.Container(accent_colour=color)
+        box.add_item(discord.ui.TextDisplay(
+            f"## Mines\n-# {self.ctx.author.display_name} · {MINES_TILES} tiles · {self.mines} mines · **{status}**"
+        ))
+        box.add_item(discord.ui.TextDisplay(
+            f"Bet {e} **{fmt(self.bet)}**   ·   Multiplier **x{mult:.2f}**   ·   Profit {e} **{sign}{fmt(abs(profit))}**"
+        ))
+        box.add_item(discord.ui.Separator())
+        for r in range(MINES_TILES // 4):
+            box.add_item(discord.ui.ActionRow(*[self.tile(r * 4 + c) for c in range(4)]))
+        box.add_item(discord.ui.Separator())
+
+        cash = discord.ui.Button(style=discord.ButtonStyle.success, emoji=self.cog.cash_partial())
+        if self.state == "won":
+            cash.label = f"Won {fmt(self.payout)}"
+        elif self.state == "lost":
+            cash.label, cash.style = f"Lost {fmt(self.bet)}", discord.ButtonStyle.danger
+        else:
+            cash.label = f"Cash out {fmt(self.payout)}"
+        cash.disabled = done or self.safe == 0
+        cash.callback = self.cash_out
+        again = discord.ui.Button(style=discord.ButtonStyle.secondary, label="Play again", emoji="🔁", disabled=not done)
+        again.callback = self.play_again
+        box.add_item(discord.ui.ActionRow(cash, again))
+
         hint = {
-            "play": "Find gems, dodge the mines.",
+            "play": f"Find gems, dodge the mines. Next tile **x{mines_multiplier(self.safe + 1, self.mines):.2f}**",
             "lost": "Boom. The bet is gone.",
-            "won": f"Paid out {e_} **{fmt(self.payout)}** after {self.safe} gems.",
+            "won": f"Paid out {e} **{fmt(self.payout)}** after {self.safe} gems.",
         }[self.state]
-        e.add_field(name="​", value=hint, inline=False)
-        e.set_author(name=self.ctx.author.display_name, icon_url=self.ctx.author.display_avatar.url)
-        if self.state == "play":
-            e.set_footer(text=f"Next tile x{mines_multiplier(self.safe + 1, self.mines):.2f}")
-        return e
+        box.add_item(discord.ui.TextDisplay(f"-# {hint}"))
+        self.add_item(box)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.ctx.author.id:
@@ -376,55 +393,92 @@ class MinesView(discord.ui.View):
             return False
         return True
 
-    async def finish(self, state: str):
+    async def end(self, interaction: discord.Interaction | None, state: str):
+        """Eerst het bericht bijwerken (direct antwoord), daarna pas de database."""
         self.state = state
         self.cog.active_mines.discard((self.ctx.guild.id, self.ctx.author.id))
+        self.build()
+        if interaction:
+            await interaction.response.edit_message(view=self)
         if state == "won":
             await self.cog.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
-        self.refresh()
+        self.timeout = 60  # nog even 'Play again' laten staan
+
+    async def open_tile(self, interaction: discord.Interaction, i: int):
+        if self.state != "play" or i in self.opened:
+            return await interaction.response.defer()
+        self.opened.append(i)
+        if i in self.mine_set:
+            return await self.end(interaction, "lost")
+        if self.safe == MINES_TILES - self.mines:
+            return await self.end(interaction, "won")
+        self.build()
+        await interaction.response.edit_message(view=self)
+
+    async def cash_out(self, interaction: discord.Interaction):
+        if self.state != "play" or self.safe == 0:
+            return await interaction.response.defer()
+        await self.end(interaction, "won")
+
+    async def play_again(self, interaction: discord.Interaction):
+        if self.state == "play":
+            return await interaction.response.defer()
         self.stop()
+        await self.cog.start_mines(self.ctx, self.bet, self.mines, interaction)
 
     async def on_timeout(self):
-        if self.state != "play":
-            return
-        # Na de tijd: uitbetalen wat er staat. Zonder geopende vakjes is dat precies de inzet (x1.00).
-        await self.finish("won")
+        if self.state == "play":
+            # Na de tijd: uitbetalen wat er staat. Zonder geopende vakjes is dat precies de inzet (x1.00).
+            await self.end(None, "won")
+        for item in self.walk_children():
+            if isinstance(item, discord.ui.Button):
+                item.disabled = True
         if self.message:
             try:
-                await self.message.edit(embed=self.build_embed(), view=self)
+                await self.message.edit(view=self)
             except discord.HTTPException:
                 pass
 
 
-class TileButton(discord.ui.Button):
-    def __init__(self, index: int):
-        super().__init__(style=discord.ButtonStyle.secondary, label="​", row=index // 4)
-        self.index = index
+# ---------------- roulette (Components V2) ----------------
+class RouletteView(discord.ui.LayoutView):
+    def __init__(self, cog: "Games", ctx: commands.Context, amount: int, choice: str, won: bool, text: str):
+        super().__init__(timeout=60)
+        self.cog, self.ctx, self.amount, self.choice = cog, ctx, amount, choice
+        self.message: discord.Message | None = None
+        box = discord.ui.Container(accent_colour=C_GREEN if won else C_RED)
+        box.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://roulette.png")))
+        box.add_item(discord.ui.TextDisplay(text))
+        again = discord.ui.Button(style=discord.ButtonStyle.secondary, label="Spin again", emoji="🔁")
+        again.callback = self.spin_again
+        double = discord.ui.Button(style=discord.ButtonStyle.primary, label=f"Double ({fmt(amount * 2)})", emoji=cog.cash_partial())
+        double.callback = self.spin_double
+        box.add_item(discord.ui.ActionRow(again, double))
+        self.add_item(box)
 
-    async def callback(self, interaction: discord.Interaction):
-        view: MinesView = self.view
-        if view.state != "play" or self.index in view.opened:
-            return await interaction.response.defer()
-        view.opened.append(self.index)
-        if self.index in view.mine_set:
-            await view.finish("lost")
-        elif view.safe == MINES_TILES - view.mines:
-            await view.finish("won")
-        else:
-            view.refresh()
-        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.ctx.author.id:
+            await interaction.response.send_message("Spin your own wheel with roulette.", ephemeral=True)
+            return False
+        return True
 
+    async def spin_again(self, interaction: discord.Interaction):
+        self.stop()
+        await self.cog.spin(self.ctx, self.amount, self.choice, interaction)
 
-class CashoutButton(discord.ui.Button):
-    def __init__(self, emoji):
-        super().__init__(style=discord.ButtonStyle.success, label="Cash out", emoji=emoji, row=4)
+    async def spin_double(self, interaction: discord.Interaction):
+        self.stop()
+        await self.cog.spin(self.ctx, self.amount * 2, self.choice, interaction)
 
-    async def callback(self, interaction: discord.Interaction):
-        view: MinesView = self.view
-        if view.state != "play" or view.safe == 0:
-            return await interaction.response.defer()
-        await view.finish("won")
-        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+    async def on_timeout(self):
+        for item in self.walk_children():
+            if isinstance(item, discord.ui.Button):
+                item.disabled = True
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
 
 
 # ---------------- cog ----------------
@@ -434,6 +488,7 @@ class Games(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.active_mines: set[tuple[int, int]] = set()
+        self.history: dict[int, list[int]] = {}
         self.cash_emoji = config.CASH_EMOJI or FALLBACK_EMOJI
 
     async def cog_load(self):
@@ -445,6 +500,8 @@ class Games(commands.Cog):
         await self.bot.db.conn.commit()
         if not config.CASH_EMOJI:
             self._emoji_task = asyncio.create_task(self.setup_emoji())
+        if Image is not None:  # alle 37 wielen alvast tekenen, zodat ook de eerste spin direct is
+            self._warm_task = asyncio.create_task(asyncio.to_thread(lambda: [_wheel(n) for n in WHEEL]))
 
     async def setup_emoji(self):
         """Zoekt of maakt de app-emoji 'purple_note', zodat de paarse brief in elke server werkt."""
@@ -494,21 +551,12 @@ class Games(commands.Cog):
         return await self.get_balance(guild_id, user_id)
 
     async def take_bet(self, ctx: commands.Context, amount_text: str) -> int | None:
-        """Haalt de inzet van het saldo af. Geeft None (en stuurt een melding) als het niet kan."""
-        name = ctx.author.display_name
-        balance = await self.get_balance(ctx.guild.id, ctx.author.id)
-        bet = parse_bet(amount_text, balance)
+        """Leest een bedrag ('10k', 'all', ...) en haalt het van het saldo af. None als het niet kan."""
+        bet = parse_bet(amount_text, await self.get_balance(ctx.guild.id, ctx.author.id))
         if bet is None:
-            await self.say(ctx, f"**{name}**, that is not a valid amount. Try `1000`, `10k`, `half` or `all`.")
+            await self.say(ctx, f"**{ctx.author.display_name}**, that is not a valid amount. Try `1000`, `10k`, `half` or `all`.")
             return None
-        if bet < MIN_BET:
-            await self.say(ctx, f"**{name}**, the minimum is **{fmt(MIN_BET)}** cash.")
-            return None
-        if bet > balance:
-            await self.say(ctx, f"**{name}**, you don't have enough cash! You have **{fmt(balance)}**.")
-            return None
-        await self.add_balance(ctx.guild.id, ctx.author.id, -bet)
-        return bet
+        return bet if await self.charge(ctx, bet) else None
 
     @commands.command(name="cash", aliases=["balance", "bal", "money", "saldo", "wallet"])
     async def cash(self, ctx, member: discord.Member = None):
@@ -556,68 +604,117 @@ class Games(commands.Cog):
         await self.say(ctx, f"**{member.display_name}** now has **{fmt(bal)}** cash.")
 
     # ---- roulette ----
-    @commands.command(name="roulette", aliases=["rou"])
-    @commands.cooldown(1, 3, commands.BucketType.user)
-    async def roulette(self, ctx, amount: str, *, choice: str):
-        """Speel roulette. Voorbeeld: roulette 10k red
+    async def charge(self, ctx, amount: int, interaction: discord.Interaction | None = None) -> bool:
+        """Haalt een bedrag van het saldo af. Bij een probleem een melding (privé als het via een knop gaat)."""
+        name = ctx.author.display_name
+        balance = await self.get_balance(ctx.guild.id, ctx.author.id)
+        problem = None
+        if amount < MIN_BET:
+            problem = f"**{name}**, the minimum is **{fmt(MIN_BET)}** cash."
+        elif amount > balance:
+            problem = f"**{name}**, you don't have enough cash! You have **{fmt(balance)}**."
+        if problem:
+            if interaction:
+                await interaction.response.send_message(self.line(problem), ephemeral=True)
+            else:
+                await self.say(ctx, problem)
+            return False
+        await self.add_balance(ctx.guild.id, ctx.author.id, -amount)
+        return True
 
-        Inzetten: red/black/even/odd/low (1–18)/high (19–36) betalen 2x,
-        1st/2nd/3rd (dozen) 3x, een getal 1–36 of green (0) 36x."""
+    async def last_spins(self, guild_id: int) -> list[int]:
+        if guild_id not in self.history:
+            rows = await self.bot.db.fetchall(
+                "SELECT number FROM roulette_history WHERE guild_id = ? ORDER BY id DESC LIMIT 8", guild_id
+            )
+            self.history[guild_id] = [r["number"] for r in rows]
+        return self.history[guild_id]
+
+    async def spin(self, ctx, amount: int, choice: str, interaction: discord.Interaction | None = None):
         picked = parse_choice(choice)
         if picked is None:
             return await self.say(
                 ctx, "Pick `red`, `black`, `green`, `even`, `odd`, `low`, `high`, `1st`, `2nd`, `3rd` or a number 1–36."
             )
-        label, mult, check = picked
-        bet = await self.take_bet(ctx, amount)
-        if bet is None:
+        if not await self.charge(ctx, amount, interaction):
             return
+        label, mult, check = picked
         win = random.choice(WHEEL)
         won = check(win)
-        payout = bet * mult if won else 0
+        payout = amount * mult if won else 0
         balance = await self.add_balance(ctx.guild.id, ctx.author.id, payout) if payout else await self.get_balance(ctx.guild.id, ctx.author.id)
-        result = payout - bet
-
-        await self.bot.db.execute(
-            "INSERT INTO roulette_history (guild_id, number, created_at) VALUES (?, ?, ?)", ctx.guild.id, win, now()
-        )
-        rows = await self.bot.db.fetchall(
-            "SELECT number FROM roulette_history WHERE guild_id = ? ORDER BY id DESC LIMIT 8", ctx.guild.id
-        )
-        history = [r["number"] for r in rows]
+        history = await self.last_spins(ctx.guild.id)
+        history.insert(0, win)
+        del history[8:]
 
         name = ctx.author.display_name
         text = self.line(
-            f"**{name}** bets **{fmt(bet)}** on **{label}**. "
+            f"**{name}** bets **{fmt(amount)}** on **{label}**. "
             + (f"You win **{fmt(payout)}** cash!" if won else "You lose your bet.")
         )
-        e = discord.Embed(description=text, color=C_GREEN if won else C_RED)
         if Image is None:
-            e.add_field(name="Result", value=f"{color_of(win).capitalize()} {win}")
-            e.add_field(name="Balance", value=f"{self.cash_emoji} {fmt(balance)}")
-            return await ctx.send(embed=e)
-        buf = await asyncio.to_thread(render_roulette, win, name, label, mult, bet, result, balance, history)
-        e.set_image(url="attachment://roulette.png")
-        await ctx.send(embed=e, file=discord.File(buf, "roulette.png"))
+            await (interaction.response.send_message(text) if interaction else ctx.send(text))
+        else:
+            buf = await asyncio.to_thread(render_roulette, win, name, label, mult, amount, payout - amount, balance, history)
+            file = discord.File(buf, "roulette.png")
+            view = RouletteView(self, ctx, amount, choice, won, text)
+            if interaction:
+                await interaction.response.edit_message(view=view, attachments=[file])
+                view.message = interaction.message
+            else:
+                view.message = await ctx.send(view=view, file=file)
+        # Opslaan na het antwoord, zodat de speler niet wacht
+        await self.bot.db.execute(
+            "INSERT INTO roulette_history (guild_id, number, created_at) VALUES (?, ?, ?)", ctx.guild.id, win, now()
+        )
+
+    @commands.command(name="roulette", aliases=["rou"])
+    @commands.cooldown(1, 1, commands.BucketType.user)
+    async def roulette(self, ctx, amount: str, *, choice: str):
+        """Speel roulette. Voorbeeld: roulette 10k red
+
+        Inzetten: red/black/even/odd/low (1–18)/high (19–36) betalen 2x,
+        1st/2nd/3rd (dozen) 3x, een getal 1–36 of green (0) 36x.
+        Daarna speel je verder met Spin again of Double."""
+        if parse_choice(choice) is None:
+            return await self.say(
+                ctx, "Pick `red`, `black`, `green`, `even`, `odd`, `low`, `high`, `1st`, `2nd`, `3rd` or a number 1–36."
+            )
+        bet = parse_bet(amount, await self.get_balance(ctx.guild.id, ctx.author.id))
+        if bet is None:
+            return await self.say(ctx, f"**{ctx.author.display_name}**, that is not a valid amount. Try `1000`, `10k`, `half` or `all`.")
+        await self.spin(ctx, bet, choice)
 
     # ---- mines ----
+    async def start_mines(self, ctx, bet: int, mines: int, interaction: discord.Interaction | None = None):
+        key = (ctx.guild.id, ctx.author.id)
+        if key in self.active_mines:
+            msg = f"**{ctx.author.display_name}**, finish your open mines game first."
+            if interaction:
+                return await interaction.response.send_message(self.line(msg), ephemeral=True)
+            return await self.say(ctx, msg)
+        if not await self.charge(ctx, bet, interaction):
+            return
+        self.active_mines.add(key)
+        view = MinesView(self, ctx, bet, mines)
+        if interaction:
+            await interaction.response.edit_message(view=view)
+            view.message = interaction.message
+        else:
+            view.message = await ctx.send(view=view)
+
     @commands.command(name="mines", aliases=["mine", "ms"])
     async def mines(self, ctx, amount: str, mines: int = 3):
         """Speel mines op 16 vakjes. Voorbeeld: mines 10k 3
 
         Open vakjes voor een hogere multiplier en cash op tijd uit.
-        Raak je een mijn, dan ben je je inzet kwijt."""
+        Raak je een mijn, dan ben je je inzet kwijt. Daarna kan het meteen opnieuw met Play again."""
         if not 1 <= mines <= MINES_TILES - 1:
             return await self.say(ctx, f"**{ctx.author.display_name}**, pick between 1 and {MINES_TILES - 1} mines.")
-        key = (ctx.guild.id, ctx.author.id)
-        if key in self.active_mines:
-            return await self.say(ctx, f"**{ctx.author.display_name}**, finish your open mines game first.")
-        bet = await self.take_bet(ctx, amount)
+        bet = parse_bet(amount, await self.get_balance(ctx.guild.id, ctx.author.id))
         if bet is None:
-            return
-        self.active_mines.add(key)
-        view = MinesView(self, ctx, bet, mines)
-        view.message = await ctx.send(embed=view.build_embed(), view=view)
+            return await self.say(ctx, f"**{ctx.author.display_name}**, that is not a valid amount. Try `1000`, `10k`, `half` or `all`.")
+        await self.start_mines(ctx, bet, mines)
 
 
 async def setup(bot):

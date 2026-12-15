@@ -26,6 +26,7 @@ COGS = [
     "cogs.whisper",
     "cogs.ai",
     "cogs.games",
+    "cogs.setup",
 ]
 
 
