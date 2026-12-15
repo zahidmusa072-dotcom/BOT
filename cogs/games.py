@@ -461,7 +461,7 @@ class Games(commands.Cog):
         await ctx.send(embed=ok(f"Saldo van {member.mention} is nu **{fmt(bal)}**."))
 
     # ---- roulette ----
-    @commands.command(name="roulette", aliases=["rl", "rou"])
+    @commands.command(name="roulette", aliases=["rou"])
     @commands.cooldown(1, 3, commands.BucketType.user)
     async def roulette(self, ctx, amount: str, *, choice: str):
         """Speel roulette. Voorbeeld: roulette 10k red
