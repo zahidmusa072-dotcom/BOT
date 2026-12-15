@@ -32,6 +32,8 @@ DAILY_AMOUNT = 5_000
 DAILY_COOLDOWN = 24 * 3600
 STREAK_GRACE = 48 * 3600  # binnen 48 uur opnieuw claimen houdt je streak in leven
 MIN_BET = 10
+CLAIM_AMOUNT = 1_000_000_000_000  # .claim: eenmalige beloning
+CLAIM_SPOTS = 10  # voor de eerste 10 mensen per server
 MAX_BET = 250_000  # "all" zet maximaal dit in, zoals bij .cf all
 HOUSE_EDGE = 0.97  # mines: 3% huisvoordeel
 MINES_TILES = 16
@@ -68,6 +70,10 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS economy (
     guild_id INTEGER, user_id INTEGER,
     balance INTEGER DEFAULT 0, last_daily INTEGER DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS claims (
+    guild_id INTEGER, user_id INTEGER, spot INTEGER, created_at INTEGER,
     PRIMARY KEY (guild_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS roulette_history (
@@ -514,6 +520,7 @@ class Games(commands.Cog):
         self.bot = bot
         self.active_mines: set[tuple[int, int]] = set()
         self.history: dict[int, list[int]] = {}
+        self.claim_locks: dict[int, asyncio.Lock] = {}
         self.cash_emoji = config.CASH_EMOJI or FALLBACK_EMOJI
 
     async def cog_load(self):
@@ -712,6 +719,29 @@ class Games(commands.Cog):
         if bet is None:
             return await self.say(ctx, f"**{ctx.author.display_name}**, that is not a valid amount. Try `1000`, `10k`, `half` or `all`.")
         await self.spin(ctx, bet, choice)
+
+    # ---- claim ----
+    @commands.command(name="claim")
+    async def claim(self, ctx):
+        """Eenmalige beloning: de eerste 10 mensen per server krijgen 1,000,000,000,000 cash."""
+        name = ctx.author.display_name
+        lock = self.claim_locks.setdefault(ctx.guild.id, asyncio.Lock())
+        async with lock:  # zo kunnen twee mensen tegelijk nooit dezelfde plek krijgen
+            mine = await self.bot.db.fetchone(
+                "SELECT spot FROM claims WHERE guild_id = ? AND user_id = ?", ctx.guild.id, ctx.author.id
+            )
+            if mine:
+                return await self.say(ctx, f"**{name}**, you already claimed your reward (spot {mine['spot']}/{CLAIM_SPOTS}).")
+            row = await self.bot.db.fetchone("SELECT COUNT(*) AS n FROM claims WHERE guild_id = ?", ctx.guild.id)
+            if row["n"] >= CLAIM_SPOTS:
+                return await self.say(ctx, f"**{name}**, all {CLAIM_SPOTS} rewards have already been claimed.")
+            spot = row["n"] + 1
+            await self.bot.db.execute(
+                "INSERT INTO claims (guild_id, user_id, spot, created_at) VALUES (?, ?, ?, ?)",
+                ctx.guild.id, ctx.author.id, spot, now(),
+            )
+            await self.add_balance(ctx.guild.id, ctx.author.id, CLAIM_AMOUNT)
+        await self.say(ctx, f"**{name}**, you claimed **{fmt(CLAIM_AMOUNT)}** cash! Spot **{spot}/{CLAIM_SPOTS}**")
 
     # ---- coinflip ----
     async def flip(self, ctx, amount: int, side: str, interaction: discord.Interaction | None = None):
