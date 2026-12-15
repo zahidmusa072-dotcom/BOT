@@ -2,21 +2,29 @@
 <html lang="nl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#08090c">
   <title>{% block title %}{{ bot.name if bot else "Bot" }} dashboard{% endblock %}</title>
   {% if bot %}<link rel="icon" href="{{ bot.display_avatar.url }}">{% endif %}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header class="topbar">
+  <header class="topbar" id="topbar">
     <a class="brand" href="/">
-      {% if bot %}<img src="{{ bot.display_avatar.url }}" alt="">{{ bot.name }}{% else %}Bot{% endif %}
+      {% if bot %}<img src="{{ bot.display_avatar.url }}" alt=""><span>{{ bot.name }}</span>{% else %}<span>Bot</span>{% endif %}
     </a>
-    <nav>
+    <button class="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mainnav"
+      onclick="var t=document.getElementById('topbar');var o=t.classList.toggle('open');this.setAttribute('aria-expanded',o)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <nav id="mainnav">
       <a href="/">Home</a>
       {% if user %}
         <a href="/servers">Servers</a>
-        <span><img class="avatar" src="{% if user.avatar %}https://cdn.discordapp.com/avatars/{{ user.id }}/{{ user.avatar }}.png?size=64{% else %}https://cdn.discordapp.com/embed/avatars/0.png{% endif %}" alt="">{{ user.global_name or user.username }}</span>
+        <span class="me"><img class="avatar" src="{% if user.avatar %}https://cdn.discordapp.com/avatars/{{ user.id }}/{{ user.avatar }}.png?size=64{% else %}https://cdn.discordapp.com/embed/avatars/0.png{% endif %}" alt=""><span>{{ user.global_name or user.username }}</span></span>
         <a class="btn small" href="/logout">Uitloggen</a>
       {% else %}
         <a class="btn primary small" href="/login">Login met Discord</a>

@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Fout{% endblock %}
 {% block body %}
-<div class="container">
+<div class="container" style="max-width:620px">
   <div class="card">
-    <h2>Er ging iets mis</h2>
-    <p>{{ message }}</p>
-    <a class="btn" href="/">Terug</a>
+    <h2>⚠️ Er ging iets mis</h2>
+    <p style="color:var(--muted);overflow-wrap:anywhere">{{ message }}</p>
+    <a class="btn" href="/">Terug naar home</a>
   </div>
 </div>
 {% endblock %}
