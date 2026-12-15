@@ -151,7 +151,7 @@ class Giveaways(commands.Cog):
     # ---------------- commands ----------------
     @commands.command(aliases=["gstart", "gcreate"])
     async def giveaway(self, ctx, duration: str, winners: str, *, prize: str):
-        """Start een giveaway: ,gstart 1d 1 3x nitro  (optioneel: --role @rol)"""
+        """Start een giveaway: .gstart 1d 1 3x nitro  (optioneel: --role @rol)"""
         seconds = parse_duration(duration)
         if not seconds or seconds < 10:
             return await ctx.send(embed=err("Ongeldige duur. Voorbeeld: `30m`, `2h`, `1d`"))

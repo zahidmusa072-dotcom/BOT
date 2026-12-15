@@ -1,4 +1,4 @@
-"""Social media: automatische video-reposter + profiel lookups (,snap ,tiktok ,instagram)."""
+"""Social media: automatische video-reposter + profiel lookups (.snap .tiktok .instagram)."""
 import asyncio
 import html as htmllib
 import json

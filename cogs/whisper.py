@@ -77,7 +77,7 @@ class Whisper(commands.Cog):
 
     @commands.command(name="transcribe", aliases=["tr", "stt"])
     async def transcribe_cmd(self, ctx):
-        """Reply op een spraakbericht met ,transcribe om het als tekst te zien."""
+        """Reply op een spraakbericht met .transcribe om het als tekst te zien."""
         target = ctx.message
         if ctx.message.reference:
             target = ctx.message.reference.resolved or await ctx.channel.fetch_message(ctx.message.reference.message_id)

@@ -1,21 +1,22 @@
 # Discord bot + dashboard
 
-Alles-in-één bot met prefix `,` en een eigen web dashboard.
+Alles-in-één bot met prefix `.` en een eigen web dashboard.
 
 | Module | Wat het doet |
 |---|---|
 | 🔨 Moderatie | ban, unban, softban, kick, timeout, warn/warnings, purge, lock/unlock, hide, slowmode, nick, role, jail, snipe/editsnipe, mod-log |
 | ✅ Verificatie | ✅ reactie (standaard, zoals je voorbeeld), knop, captcha-afbeelding of rekensom; eigen tekst/kleur, min. accountleeftijd, unverified-rol, log, welkomst-DM |
 | 🎫 Tickets | paneel met knop, onderwerpen, claimen, sluiten met bevestiging, transcript naar logkanaal + DM, add/remove/rename |
-| 📊 Call & chat | `,vc` wie zit er in call (per kanaal), `,chat` actieve chatters + online status, `,activity` alles in één |
+| 📊 Call & chat | `.vc` wie zit er in call (per kanaal), `.chat` actieve chatters + online status, `.activity` alles in één |
 | 📈 Staff levels | ladder van rollen; punten voor berichten en voice-minuten; promotie bij genoeg punten, demotie bij te weinig punten of inactiviteit; leaderboard, geschiedenis, handmatig promoten/demoten |
 | 🎉 Giveaways | meedoen met 🎉 (zoals je voorbeeld), "This giveaway has ended"-embed, reroll, vereiste rol, manager-rol |
-| 📱 Socials | TikTok/Instagram/YouTube Shorts/X/Reddit links worden automatisch als video gerepost; `,snap`, `,tiktok`, `,ig`, `,yt` tonen profielen |
+| 📱 Socials | TikTok/Instagram/YouTube Shorts/X/Reddit links worden automatisch als video gerepost; `.snap`, `.tiktok`, `.ig`, `.yt` tonen profielen |
 | 🛡️ AntiNuke | drempels per actie, bot-toevoegen blokkeren, vanity-bescherming, gevaarlijke rollen, acties terugdraaien, straf: strip/kick/ban, whitelist + antinuke admins |
 | 🚫 Rol limieten | limiteer een rol, ook met **Administrator**: max X bans/kicks/… per uur of een actie helemaal blokkeren |
-| 🔊 VoiceMaster | join-to-create met het paneel uit je voorbeeld (lock, unlock, ghost, reveal, claim, disconnect, music mode, info, +/−) en `,vm` commands |
-| 🎙️ Whisper | spraakberichten → tekst (`,transcribe` of automatisch) + `,whisper @user tekst` anoniem fluisteren (staff ziet het in de mod-log) |
+| 🔊 VoiceMaster | join-to-create met het paneel uit je voorbeeld (lock, unlock, ghost, reveal, claim, disconnect, music mode, info, +/−) en `.vm` commands |
+| 🎙️ Whisper | spraakberichten → tekst (`.transcribe` of automatisch) + `.whisper @user tekst` anoniem fluisteren (staff ziet het in de mod-log) |
 | 🧠 AI chat | beantwoordt vragen, praat mee bij een mention of reply en (optioneel) uit zichzelf in gekozen kanalen. Leest mee en leert de stijl/slang van je server |
+| 🎰 Spellen | `.roulette 10k red` met een wiel-afbeelding (red/black/green, even/odd, low/high, dozens, of een getal), `.mines 10k 3` met knoppen en cash out. Saldo per server: `.balance`, `.daily`, `.give`, en `.addmoney` voor admins |
 | 🌐 Dashboard | login met Discord, alle modules instellen, panelen versturen, giveaways starten, staff leaderboard |
 
 ---
@@ -96,19 +97,19 @@ docker run -d --name mijnbot --env-file .env -p 8080:8080 -v $(pwd)/data:/app/da
 ## 4. Snel instellen in Discord
 
 ```
-,verify setup #verify @Member            → ✅ reactie-verificatie (of: button / captcha / math)
-,ticket setup #tickets [Categorie]       → ticket paneel
-,ticket supportrole @Staff
-,vm setup                                → VoiceMaster kanalen + paneel
-,an enable                               → anti-nuke aan (alleen eigenaar/antinuke admins)
-,an whitelist @vertrouwdeBot
-,rl set @Admin ban 3                     → @Admin max 3 bans per uur
-,rl block @Admin channel_delete          → @Admin mag geen kanalen verwijderen
-,staff rank add @Trial / @Mod / @Admin   → ladder van laag naar hoog
-,staff enable
-,gstart 1d 1 3x nitro --role @Booster
-,ai channel #general   ,ai chance 3
-,help                                    → alles
+.verify setup #verify @Member            → ✅ reactie-verificatie (of: button / captcha / math)
+.ticket setup #tickets [Categorie]       → ticket paneel
+.ticket supportrole @Staff
+.vm setup                                → VoiceMaster kanalen + paneel
+.an enable                               → anti-nuke aan (alleen eigenaar/antinuke admins)
+.an whitelist @vertrouwdeBot
+.rl set @Admin ban 3                     → @Admin max 3 bans per uur
+.rl block @Admin channel_delete          → @Admin mag geen kanalen verwijderen
+.staff rank add @Trial / @Mod / @Admin   → ladder van laag naar hoog
+.staff enable
+.gstart 1d 1 3x nitro --role @Booster
+.ai channel #general   .ai chance 3
+.help                                    → alles
 ```
 
 Alles hierboven kun je ook via het dashboard doen.

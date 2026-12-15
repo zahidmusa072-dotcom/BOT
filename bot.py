@@ -25,6 +25,7 @@ COGS = [
     "cogs.voicemaster",
     "cogs.whisper",
     "cogs.ai",
+    "cogs.games",
 ]
 
 
@@ -76,7 +77,7 @@ class Bot(commands.Bot):
             "Invite link: https://discord.com/oauth2/authorize?client_id=%s&permissions=8&scope=bot%%20applications.commands",
             self.user.id,
         )
-        await self.change_presence(activity=discord.Activity(type=discord.ActivityType.watching, name=",help"))
+        await self.change_presence(activity=discord.Activity(type=discord.ActivityType.watching, name=f"{config.DEFAULT_PREFIX}help"))
 
     async def close(self):
         if self.dashboard:

@@ -14,7 +14,7 @@ def _bool(name: str, default: bool = False) -> bool:
 
 TOKEN = os.getenv("DISCORD_TOKEN", "")
 OWNER_IDS = {int(x) for x in os.getenv("OWNER_IDS", "").replace(" ", "").split(",") if x.isdigit()}
-DEFAULT_PREFIX = os.getenv("DEFAULT_PREFIX", ",")
+DEFAULT_PREFIX = os.getenv("DEFAULT_PREFIX", ".")
 
 DASHBOARD_ENABLED = _bool("DASHBOARD_ENABLED", True)
 DASHBOARD_HOST = os.getenv("DASHBOARD_HOST", "0.0.0.0")

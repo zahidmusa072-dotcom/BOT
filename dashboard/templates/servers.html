@@ -2,11 +2,13 @@
 {% block title %}Servers{% endblock %}
 {% block body %}
 <div class="container">
-  <h1>Kies een server</h1>
-  <p class="sub" style="color:var(--muted)">Je ziet servers waar je <b>Manage Server</b> hebt.</p>
+  <div class="page-head">
+    <h1>Kies een server</h1>
+    <p>Je ziet servers waar je <b>Manage Server</b> hebt.</p>
+  </div>
   <div class="grid">
     {% for c in cards %}
-    <div class="server-card">
+    <div class="server-card {% if not c.in %}out{% endif %}">
       <div class="icon">{% if c.icon %}<img src="{{ c.icon }}" alt="">{% else %}{{ c.name[:2] }}{% endif %}</div>
       <div class="name">{{ c.name }}</div>
       {% if c.in %}
@@ -18,7 +20,7 @@
       {% endif %}
     </div>
     {% else %}
-    <p>Geen servers gevonden waar je Manage Server hebt.</p>
+    <div class="empty">Geen servers gevonden waar je Manage Server hebt.</div>
     {% endfor %}
   </div>
 </div>

@@ -98,7 +98,7 @@ class Moderation(commands.Cog):
     @commands.has_permissions(moderate_members=True)
     @commands.bot_has_permissions(moderate_members=True)
     async def timeout(self, ctx, member: discord.Member, duration: str = "10m", *, reason: str = None):
-        """Geef iemand een timeout. Voorbeeld: ,timeout @user 1h spam"""
+        """Geef iemand een timeout. Voorbeeld: .timeout @user 1h spam"""
         seconds = parse_duration(duration)
         if seconds is None:
             reason = f"{duration} {reason or ''}".strip()
@@ -177,7 +177,7 @@ class Moderation(commands.Cog):
     @commands.has_permissions(manage_messages=True)
     @commands.bot_has_permissions(manage_messages=True)
     async def purge(self, ctx, amount: int = 10, member: discord.Member = None):
-        """Verwijder berichten. ,purge 50 [@user]"""
+        """Verwijder berichten. .purge 50 [@user]"""
         amount = max(1, min(amount, 1000))
         await ctx.message.delete()
         check = (lambda m: m.author.id == member.id) if member else (lambda m: not m.pinned)
@@ -251,7 +251,7 @@ class Moderation(commands.Cog):
     @commands.guild_only()
     @commands.has_permissions(manage_channels=True)
     async def slowmode(self, ctx, duration: str = "0s"):
-        """Zet slowmode. ,slowmode 5s (0 = uit)"""
+        """Zet slowmode. .slowmode 5s (0 = uit)"""
         seconds = parse_duration(duration) if not duration.isdigit() else int(duration)
         if seconds is None or seconds > 21600:
             return await ctx.send(embed=err("Ongeldige duur (max 6u)."))

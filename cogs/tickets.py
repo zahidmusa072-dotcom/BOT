@@ -245,7 +245,7 @@ class Tickets(commands.Cog):
     @ticket.command(name="topic")
     @commands.has_permissions(administrator=True)
     async def t_topic(self, ctx, action: str, *, text: str):
-        """Onderwerpen: ,ticket topic add Naam | beschrijving  /  ,ticket topic remove Naam"""
+        """Onderwerpen: .ticket topic add Naam | beschrijving  /  .ticket topic remove Naam"""
         data = await self.bot.db.get(ctx.guild.id)
         topics = data["tickets"]["topics"]
         name, _, desc = text.partition("|")

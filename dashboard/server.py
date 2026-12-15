@@ -324,7 +324,7 @@ class Dashboard:
         chk = lambda k: k in form  # noqa: E731
 
         if section == "general":
-            prefix = (g("prefix") or ",").strip()[:5] or ","
+            prefix = (g("prefix") or config.DEFAULT_PREFIX).strip()[:5] or config.DEFAULT_PREFIX
             data["prefix"] = prefix
             data["modlog_channel"] = _int(g("modlog_channel"))
             data["giveaway"]["manager_role"] = _int(g("giveaway_manager"))
