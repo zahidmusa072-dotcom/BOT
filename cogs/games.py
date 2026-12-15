@@ -508,7 +508,7 @@ class CoinflipView(discord.ui.LayoutView):
 
 # ---------------- cog ----------------
 class Games(commands.Cog):
-    """Roulette, mines en cash (paarse briefjes) per server."""
+    """Coinflip, roulette, mines en cash per server. Prefix . of w (bv. wcf all)."""
 
     def __init__(self, bot):
         self.bot = bot
