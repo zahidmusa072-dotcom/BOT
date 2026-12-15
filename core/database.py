@@ -13,6 +13,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "modlog_channel": None,
     "jail_role": None,
     "jail_channel": None,
+    "mute_role": None,
+    # Kanalen van .setup logs
+    "logs": {"message": None, "member": None},
     "verify": {
         "enabled": False,
         "channel": None,
@@ -135,6 +138,10 @@ CREATE TABLE IF NOT EXISTS staff_history (
 CREATE TABLE IF NOT EXISTS vm_channels (
     channel_id INTEGER PRIMARY KEY,
     guild_id INTEGER, owner_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS mutes (
+    guild_id INTEGER, user_id INTEGER, until INTEGER,
+    PRIMARY KEY (guild_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS jailed (
     guild_id INTEGER, user_id INTEGER, roles TEXT,
