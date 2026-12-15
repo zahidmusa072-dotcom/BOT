@@ -15,6 +15,8 @@ def _bool(name: str, default: bool = False) -> bool:
 TOKEN = os.getenv("DISCORD_TOKEN", "")
 OWNER_IDS = {int(x) for x in os.getenv("OWNER_IDS", "").replace(" ", "").split(",") if x.isdigit()}
 DEFAULT_PREFIX = os.getenv("DEFAULT_PREFIX", ".")
+# Extra prefix(en) alleen voor spellen, bv. "wcf all" of "w cf all". Hoofdletters maken niet uit.
+GAME_PREFIXES = [p.strip() for p in os.getenv("GAME_PREFIX", "w").split(",") if p.strip()]
 
 DASHBOARD_ENABLED = _bool("DASHBOARD_ENABLED", True)
 DASHBOARD_HOST = os.getenv("DASHBOARD_HOST", "0.0.0.0")
@@ -29,7 +31,7 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 AI_MODEL = os.getenv("AI_MODEL", "claude-opus-5-5")
 WHISPER_LOCAL_MODEL = os.getenv("WHISPER_LOCAL_MODEL", "base")
 YTDLP_COOKIES = os.getenv("YTDLP_COOKIES", "")
-# Icoon voor cash (de paarse brief). Leeg = de bot maakt zelf de app-emoji "purple_note".
+# Icoon voor cash (de stapel biljetten). Leeg = de bot maakt zelf de app-emoji "sensa_cash".
 CASH_EMOJI = os.getenv("CASH_EMOJI", "").strip()
 
 DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "bot.db"))

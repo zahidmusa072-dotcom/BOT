@@ -7,7 +7,7 @@ from discord.ext import commands
 
 from core import config
 from core.database import Database
-from core.utils import err
+from core.utils import err, game_prefix
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 log = logging.getLogger("bot")
@@ -31,10 +31,11 @@ COGS = [
 
 
 async def get_prefix(bot: "Bot", message: discord.Message):
-    if not message.guild:
-        return commands.when_mentioned_or(config.DEFAULT_PREFIX)(bot, message)
-    settings = await bot.db.get(message.guild.id)
-    return commands.when_mentioned_or(settings["prefix"])(bot, message)
+    base = config.DEFAULT_PREFIX
+    if message.guild:
+        base = (await bot.db.get(message.guild.id))["prefix"]
+    extra = game_prefix(bot, message.content)
+    return commands.when_mentioned_or(base, *([extra] if extra else []))(bot, message)
 
 
 class Bot(commands.Bot):
