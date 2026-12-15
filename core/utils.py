@@ -114,3 +114,17 @@ DANGEROUS_PERMS = (
 
 def has_dangerous_perms(perms: discord.Permissions) -> bool:
     return any(getattr(perms, p) for p in DANGEROUS_PERMS)
+
+
+def game_prefix(bot, content: str) -> str | None:
+    """'wcf all', 'Wcf all' of 'w cf all': de game-prefix werkt alleen voor spel-commands,
+    zodat gewone berichten die met een w beginnen nooit per ongeluk een command starten."""
+    for p in config.GAME_PREFIXES:
+        if content[: len(p)].lower() != p.lower():
+            continue
+        rest = content[len(p):].lstrip()
+        name = rest.split(maxsplit=1)[0].lower() if rest else ""
+        cmd = bot.all_commands.get(name)
+        if cmd and cmd.cog_name == "Games":
+            return content[: len(content) - len(rest)]  # inclusief eventuele spatie
+    return None

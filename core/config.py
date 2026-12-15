@@ -15,6 +15,8 @@ def _bool(name: str, default: bool = False) -> bool:
 TOKEN = os.getenv("DISCORD_TOKEN", "")
 OWNER_IDS = {int(x) for x in os.getenv("OWNER_IDS", "").replace(" ", "").split(",") if x.isdigit()}
 DEFAULT_PREFIX = os.getenv("DEFAULT_PREFIX", ".")
+# Extra prefix(en) alleen voor spellen, bv. "wcf all" of "w cf all". Hoofdletters maken niet uit.
+GAME_PREFIXES = [p.strip() for p in os.getenv("GAME_PREFIX", "w").split(",") if p.strip()]
 
 DASHBOARD_ENABLED = _bool("DASHBOARD_ENABLED", True)
 DASHBOARD_HOST = os.getenv("DASHBOARD_HOST", "0.0.0.0")

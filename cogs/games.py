@@ -1,7 +1,8 @@
-"""Spellen met cash (paarse briefjes): roulette (met wiel-afbeelding) en mines (met knoppen).
+"""Spellen met cash: coinflip, roulette (met wiel-afbeelding) en mines (met knoppen).
 
-Commands: cash, daily, give, addmoney, roulette, mines.
-Alle bedragen zijn cash; het icoon is de paarse brief (CASH_EMOJI of de app-emoji "purple_note").
+Commands: cash, daily, give, addmoney, cf, roulette, mines. Ook met prefix w (bv. wcf all).
+Alle bedragen zijn cash; het icoon is de stapel biljetten (CASH_EMOJI of de app-emoji "sensa_cash").
+Maximale inzet 250,000; "all" zet dat maximum in.
 """
 import asyncio
 import functools
@@ -31,15 +32,17 @@ DAILY_AMOUNT = 5_000
 DAILY_COOLDOWN = 24 * 3600
 STREAK_GRACE = 48 * 3600  # binnen 48 uur opnieuw claimen houdt je streak in leven
 MIN_BET = 10
+MAX_BET = 250_000  # "all" zet maximaal dit in, zoals bij .cf all
 HOUSE_EDGE = 0.97  # mines: 3% huisvoordeel
 MINES_TILES = 16
 MINES_TIMEOUT = 180
-EMOJI_NAME = "purple_note"
-FALLBACK_EMOJI = "💸"
+EMOJI_NAME = "sensa_cash"
+FALLBACK_EMOJI = "💵"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONT_DIR = os.path.join(ROOT, "assets", "fonts")
-EMOJI_PATH = os.path.join(ROOT, "assets", "emoji", "purple_note.png")
+EMOJI_PATH = os.path.join(ROOT, "assets", "emoji", "cash.png")  # emoji (128x128)
+CASH_ICON_PATH = os.path.join(ROOT, "assets", "emoji", "cash_512.png")  # groot, voor afbeeldingen
 
 # Sensa kleuren
 INK = (11, 12, 15)
@@ -54,10 +57,6 @@ RED_LIGHT = (255, 138, 141)
 BLACK = (30, 31, 37)
 CHIP = (42, 44, 51)
 GREEN = (31, 169, 104)
-NOTE = (139, 92, 246)
-NOTE_DARK = (109, 40, 217)
-NOTE_EDGE = (196, 181, 253)
-NOTE_LIGHT = (237, 233, 254)
 C_LIME = 0xC6F36B
 C_RED = 0xE5484D
 C_GREEN = 0x248046
@@ -92,9 +91,9 @@ def parse_bet(text: str, balance: int) -> int | None:
     """'1000', '10k', '1.5m', 'all', 'half' -> bedrag. None bij ongeldige invoer."""
     t = text.strip().lower().replace(",", "").replace("_", "")
     if t in ("all", "alles", "max"):
-        return balance
+        return min(balance, MAX_BET)
     if t in ("half", "helft"):
-        return balance // 2
+        return min(balance // 2, MAX_BET)
     m = re.fullmatch(r"(\d+(?:\.\d+)?)([kmb]?)", t)
     if not m:
         return None
@@ -158,35 +157,10 @@ def _font(size: int, bold: bool = True):
     return ImageFont.load_default()
 
 
-def draw_note(d: "ImageDraw.ImageDraw", x: float, y: float, w: float):
-    """Paarse brief (22:14) met linkerbovenhoek op (x, y) en breedte w."""
-    h = w * 14 / 22
-    r = w * 3 / 22
-    d.rounded_rectangle([x, y, x + w, y + h], radius=r, fill=NOTE, outline=NOTE_EDGE, width=max(1, round(w / 22)))
-    i = w * 3 / 22
-    d.rounded_rectangle([x + i, y + i, x + w - i, y + h - i], radius=r / 2, outline=(214, 205, 252), width=max(1, round(w / 22)))
-    c = w * 2.4 / 22
-    d.ellipse([x + w / 2 - c, y + h / 2 - c, x + w / 2 + c, y + h / 2 + c], fill=NOTE_LIGHT)
-    return h
-
-
-def render_note_emoji(size: int = 128) -> bytes:
-    """De paarse brief als emoji-PNG (transparant), zoals in het design."""
-    S = 4
-    big = Image.new("RGBA", (120 * S, 120 * S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(big)
-    d.rounded_rectangle([10 * S, 30 * S, 110 * S, 92 * S], radius=12 * S, fill=NOTE_DARK)
-    d.rounded_rectangle([10 * S, 24 * S, 110 * S, 86 * S], radius=12 * S, fill=NOTE, outline=NOTE_EDGE, width=3 * S)
-    d.rounded_rectangle([20 * S, 33 * S, 100 * S, 77 * S], radius=6 * S, outline=(214, 205, 252), width=int(2.5 * S))
-    d.ellipse([45 * S, 40 * S, 75 * S, 70 * S], fill=NOTE_LIGHT)
-    d.text((60 * S, 55.5 * S), "S", font=_font(20 * S), fill=NOTE_DARK, anchor="mm")
-    big = big.rotate(12, resample=Image.BICUBIC)
-    out = Image.new("RGBA", (128 * S, 128 * S), (0, 0, 0, 0))
-    out.paste(big, (4 * S, 4 * S), big)
-    out = out.resize((size, size), Image.LANCZOS)
-    buf = io.BytesIO()
-    out.save(buf, "PNG", optimize=True)
-    return buf.getvalue()
+@functools.lru_cache(maxsize=16)
+def _cash_icon(size: int) -> "Image.Image":
+    """Het cash-icoon (de stapel biljetten) op een bepaalde grootte."""
+    return Image.open(CASH_ICON_PATH).convert("RGBA").resize((size, size), Image.LANCZOS)
 
 
 @functools.lru_cache(maxsize=37)
@@ -274,7 +248,9 @@ def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, 
     def amount(right: float, cy_: float, text: str, font, color, note_w: float):
         tw = d.textlength(text, font=font)
         d.text((right, cy_), text, font=font, fill=color, anchor="rm")
-        draw_note(d, right - tw - 8 * S - note_w, cy_ - note_w * 7 / 22, note_w)
+        size = int(note_w * 1.6)
+        icon = _cash_icon(size)
+        panel.paste(icon, (int(right - tw - 6 * S - size), int(cy_ - size / 2)), icon)
 
     d.text((px0, y + 30 * S), "Bet", font=small, fill=MUTED, anchor="lm")
     chip = f"{bet_label} · {mult}x"
@@ -451,7 +427,10 @@ class RouletteView(discord.ui.LayoutView):
         box.add_item(discord.ui.TextDisplay(text))
         again = discord.ui.Button(style=discord.ButtonStyle.secondary, label="Spin again", emoji="🔁")
         again.callback = self.spin_again
-        double = discord.ui.Button(style=discord.ButtonStyle.primary, label=f"Double ({fmt(amount * 2)})", emoji=cog.cash_partial())
+        double = discord.ui.Button(
+            style=discord.ButtonStyle.primary, label=f"Double ({fmt(min(amount * 2, MAX_BET))})",
+            emoji=cog.cash_partial(), disabled=amount >= MAX_BET,
+        )
         double.callback = self.spin_double
         box.add_item(discord.ui.ActionRow(again, double))
         self.add_item(box)
@@ -468,7 +447,53 @@ class RouletteView(discord.ui.LayoutView):
 
     async def spin_double(self, interaction: discord.Interaction):
         self.stop()
-        await self.cog.spin(self.ctx, self.amount * 2, self.choice, interaction)
+        await self.cog.spin(self.ctx, min(self.amount * 2, MAX_BET), self.choice, interaction)
+
+    async def on_timeout(self):
+        for item in self.walk_children():
+            if isinstance(item, discord.ui.Button):
+                item.disabled = True
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+
+# ---------------- coinflip (Components V2) ----------------
+SIDES = {"h": "heads", "heads": "heads", "head": "heads", "kop": "heads", "t": "tails", "tails": "tails", "tail": "tails", "munt": "tails"}
+
+
+class CoinflipView(discord.ui.LayoutView):
+    def __init__(self, cog: "Games", ctx: commands.Context, amount: int, side: str, won: bool, text: str):
+        super().__init__(timeout=60)
+        self.cog, self.ctx, self.amount, self.side = cog, ctx, amount, side
+        self.message: discord.Message | None = None
+        box = discord.ui.Container(accent_colour=C_GREEN if won else C_RED)
+        box.add_item(discord.ui.TextDisplay(text))
+        again = discord.ui.Button(style=discord.ButtonStyle.secondary, label="Flip again", emoji="🪙")
+        again.callback = self.flip_again
+        double = discord.ui.Button(
+            style=discord.ButtonStyle.primary, label=f"Double ({fmt(min(amount * 2, MAX_BET))})",
+            emoji=cog.cash_partial(), disabled=amount >= MAX_BET,
+        )
+        double.callback = self.flip_double
+        box.add_item(discord.ui.ActionRow(again, double))
+        self.add_item(box)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.ctx.author.id:
+            await interaction.response.send_message("Flip your own coin with cf.", ephemeral=True)
+            return False
+        return True
+
+    async def flip_again(self, interaction: discord.Interaction):
+        self.stop()
+        await self.cog.flip(self.ctx, self.amount, self.side, interaction)
+
+    async def flip_double(self, interaction: discord.Interaction):
+        self.stop()
+        await self.cog.flip(self.ctx, min(self.amount * 2, MAX_BET), self.side, interaction)
 
     async def on_timeout(self):
         for item in self.walk_children():
@@ -504,7 +529,7 @@ class Games(commands.Cog):
             self._warm_task = asyncio.create_task(asyncio.to_thread(lambda: [_wheel(n) for n in WHEEL]))
 
     async def setup_emoji(self):
-        """Zoekt of maakt de app-emoji 'purple_note', zodat de paarse brief in elke server werkt."""
+        """Zoekt of maakt de app-emoji 'sensa_cash' (de stapel biljetten), zodat hij in elke server werkt."""
         if Image is None:
             return
         try:
@@ -513,11 +538,12 @@ class Games(commands.Cog):
                 if emoji.name == EMOJI_NAME:
                     self.cash_emoji = str(emoji)
                     return
-            emoji = await self.bot.create_application_emoji(name=EMOJI_NAME, image=render_note_emoji())
+            with open(EMOJI_PATH, "rb") as f:
+                emoji = await self.bot.create_application_emoji(name=EMOJI_NAME, image=f.read())
             self.cash_emoji = str(emoji)
             log.info("App-emoji %s aangemaakt", emoji)
         except Exception as e:  # zonder emoji werkt alles nog, dan met 💸
-            log.warning("Kon de paarse brief-emoji niet instellen: %s", e)
+            log.warning("Kon de cash-emoji niet instellen: %s", e)
 
     def cash_partial(self):
         return discord.PartialEmoji.from_str(self.cash_emoji)
@@ -611,6 +637,8 @@ class Games(commands.Cog):
         problem = None
         if amount < MIN_BET:
             problem = f"**{name}**, the minimum is **{fmt(MIN_BET)}** cash."
+        elif amount > MAX_BET:
+            problem = f"**{name}**, the max bet is **{fmt(MAX_BET)}** cash."
         elif amount > balance:
             problem = f"**{name}**, you don't have enough cash! You have **{fmt(balance)}**."
         if problem:
@@ -684,6 +712,47 @@ class Games(commands.Cog):
         if bet is None:
             return await self.say(ctx, f"**{ctx.author.display_name}**, that is not a valid amount. Try `1000`, `10k`, `half` or `all`.")
         await self.spin(ctx, bet, choice)
+
+    # ---- coinflip ----
+    async def flip(self, ctx, amount: int, side: str, interaction: discord.Interaction | None = None):
+        if not await self.charge(ctx, amount, interaction):
+            return
+        landed = random.choice(("heads", "tails"))
+        won = landed == side
+        if won:
+            await self.add_balance(ctx.guild.id, ctx.author.id, amount * 2)
+        name = ctx.author.display_name
+        result = (
+            f"The coin landed on **{landed}** and you won {self.cash_emoji} **{fmt(amount * 2)}**!"
+            if won else f"The coin landed on **{landed}** and you lost it all... :c"
+        )
+        text = f"{self.line(f'**{name}** spent **{fmt(amount)}** and chose **{side}**')}\n🪙 {result}"
+        view = CoinflipView(self, ctx, amount, side, won, text)
+        if interaction:
+            await interaction.response.edit_message(view=view)
+            view.message = interaction.message
+        else:
+            view.message = await ctx.send(view=view, allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.command(name="cf", aliases=["coinflip", "flip"])
+    @commands.cooldown(1, 1, commands.BucketType.user)
+    async def coinflip(self, ctx, *args: str):
+        """Gooi een munt. Voorbeeld: cf all, cf 10k tails of cf t 500
+
+        Win je, dan krijg je je inzet dubbel terug (cf all met 250,000 geeft 500,000).
+        Zonder kant kies je heads. Daarna verder met Flip again of Double."""
+        side, amount_text = "heads", None
+        for a in args:
+            if a.lower() in SIDES:
+                side = SIDES[a.lower()]
+            elif amount_text is None:
+                amount_text = a
+        if amount_text is None:
+            return await self.say(ctx, f"**{ctx.author.display_name}**, how much? Try `cf all` or `cf 10k tails`.")
+        bet = parse_bet(amount_text, await self.get_balance(ctx.guild.id, ctx.author.id))
+        if bet is None:
+            return await self.say(ctx, f"**{ctx.author.display_name}**, that is not a valid amount. Try `1000`, `10k`, `half` or `all`.")
+        await self.flip(ctx, bet, side)
 
     # ---- mines ----
     async def start_mines(self, ctx, bet: int, mines: int, interaction: discord.Interaction | None = None):
