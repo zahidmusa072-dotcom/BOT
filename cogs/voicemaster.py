@@ -311,7 +311,7 @@ class VoiceMaster(commands.Cog):
 
     @voicemaster.command(name="setup")
     @commands.has_permissions(administrator=True)
-    @commands.bot_has_permissions(manage_channels=True, move_members=True)
+    @commands.bot_has_guild_permissions(manage_channels=True, move_members=True)
     async def vm_setup(self, ctx):
         """Maak de join-to-create kanalen + interface aan."""
         join, interface = await self.setup_guild(ctx.guild)
