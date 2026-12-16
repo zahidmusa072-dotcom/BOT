@@ -38,6 +38,7 @@ COGS = [
     "cogs.levels",
     "cogs.servertools",
     "cogs.lastfm",
+    "cogs.media",
 ]
 
 
