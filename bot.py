@@ -41,6 +41,7 @@ COGS = [
     "cogs.servertools",
     "cogs.lastfm",
     "cogs.media",
+    "cogs.mimic",
 ]
 
 

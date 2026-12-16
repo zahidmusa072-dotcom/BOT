@@ -2,6 +2,7 @@
 import asyncio
 import io
 import threading
+import time
 
 import aiohttp
 import discord
@@ -27,11 +28,81 @@ def _local_transcribe(data: bytes) -> str:
     return " ".join(s.text.strip() for s in segments)
 
 
+WHISPER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS whispers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER, from_id INTEGER, to_id INTEGER, origin_id INTEGER, created_at INTEGER
+);
+"""
+REPLY_COOLDOWN = 10  # seconden tussen twee reacties
+
+
+class ReplyModal(discord.ui.Modal, title="Reageer op de whisper"):
+    text = discord.ui.TextInput(label="Je bericht", style=discord.TextStyle.paragraph, max_length=2000)
+
+    def __init__(self, cog: "Whisper", row):
+        super().__init__()
+        self.cog, self.row = cog, row
+
+    async def on_submit(self, interaction: discord.Interaction):
+        problem = await self.cog.reply(interaction.user, self.row, self.text.value)
+        await interaction.response.send_message(embed=err(problem) if problem else ok("Je reactie is verstuurd."), ephemeral=True)
+
+
+class ReplyButton(discord.ui.DynamicItem[discord.ui.Button], template=r"whisper:reply:(?P<id>[0-9]+)"):
+    """De knop 'Reageer' onder een whisper. Blijft werken na een herstart (het id zit in de knop)."""
+
+    def __init__(self, whisper_id: int):
+        super().__init__(discord.ui.Button(label="Reageer", emoji="💬", style=discord.ButtonStyle.secondary,
+                                           custom_id=f"whisper:reply:{whisper_id}"))
+        self.whisper_id = whisper_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        cog = interaction.client.get_cog("Whisper")
+        row = await interaction.client.db.fetchone("SELECT * FROM whispers WHERE id=?", self.whisper_id) if cog else None
+        if not row:
+            return await interaction.response.send_message(embed=err("Deze whisper bestaat niet meer."), ephemeral=True)
+        if row["to_id"] != interaction.user.id:
+            return await interaction.response.send_message(embed=err("Deze knop is niet voor jou."), ephemeral=True)
+        await interaction.response.send_modal(ReplyModal(cog, row))
+
+
 class Whisper(commands.Cog):
     """Spraakberichten transcriberen (Whisper) en anoniem fluisteren."""
 
     def __init__(self, bot):
         self.bot = bot
+        self.last_reply: dict[int, float] = {}
+
+    async def cog_load(self):
+        await self.bot.db.conn.executescript(WHISPER_SCHEMA)
+        await self.bot.db.conn.commit()
+        self.bot.add_dynamic_items(ReplyButton)
+
+    async def cog_unload(self):
+        self.bot.remove_dynamic_items(ReplyButton)
+
+    async def reply(self, user: discord.abc.User, row, message: str) -> str | None:
+        """Iemand reageert (via de knop) op een whisper die hij kreeg."""
+        if time.monotonic() - self.last_reply.get(user.id, 0) < REPLY_COOLDOWN:
+            return "Rustig aan, wacht even met je volgende reactie."
+        guild = self.bot.get_guild(row["guild_id"])
+        if not guild:
+            return "Die server kan ik niet meer vinden."
+        bl = self.bot.get_cog("Blacklist")
+        if bl and await bl.is_blacklisted(guild, user.id):
+            return "Je staat op de blacklist en kunt de bot hier niet gebruiken."
+        target = guild.get_member(row["from_id"])
+        if not target:
+            return "Die persoon zit niet meer in de server."
+        problem = await self.send_whisper(guild, user, target, message, origin_id=row["origin_id"])
+        if not problem:
+            self.last_reply[user.id] = time.monotonic()
+        return problem
 
     async def transcribe(self, attachment: discord.Attachment) -> str:
         if attachment.size > MAX_AUDIO_BYTES:
@@ -115,21 +186,42 @@ class Whisper(commands.Cog):
         await self.bot.db.update(ctx.guild.id, "whisper", auto_transcribe=state)
         await ctx.send(embed=ok(f"Auto-transcriptie **{'aan' if state else 'uit'}**."))
 
-    async def send_whisper(self, guild: discord.Guild, author: discord.abc.User, member: discord.Member, message: str) -> str | None:
-        """Stuurt het anonieme bericht via DM en logt het voor staff. Geeft een foutmelding terug als het niet lukt."""
+    async def send_whisper(self, guild: discord.Guild, author: discord.abc.User, member: discord.Member, message: str,
+                           origin_id: int | None = None) -> str | None:
+        """Stuurt het bericht via DM met een knop 'Reageer', en logt het voor staff.
+        origin_id = wie de whisper begon: die blijft anoniem, ook in de reacties heen en weer.
+        Geeft een foutmelding terug als het niet lukt."""
         if member.bot:
             return "Je kunt niet fluisteren naar een bot."
         if member.id == author.id:
             return "Je kunt niet naar jezelf fluisteren."
-        e = embed(message[:2000], title=f"🤫 Iemand fluistert je iets toe vanuit {guild.name}")
+        is_reply = origin_id is not None
+        origin_id = origin_id or author.id
+        anonymous = author.id == origin_id  # wie begon blijft anoniem
+        cur = await self.bot.db.conn.execute(
+            "INSERT INTO whispers (guild_id, from_id, to_id, origin_id, created_at) VALUES (?,?,?,?,?)",
+            (guild.id, author.id, member.id, origin_id, int(time.time())),
+        )
+        await self.bot.db.conn.commit()
+        whisper_id = cur.lastrowid
+        if anonymous:
+            e = embed(message[:2000], title=f"🤫 De fluisteraar reageert ({guild.name})" if is_reply
+                      else f"🤫 Iemand fluistert je iets toe vanuit {guild.name}")
+        else:
+            e = embed(message[:2000], title=f"💬 {author.display_name} reageert op je whisper")
+            e.set_author(name=f"{author.display_name} • {guild.name}", icon_url=author.display_avatar.url)
+        e.set_footer(text="Druk op Reageer om terug te schrijven")
+        view = discord.ui.View(timeout=None)
+        view.add_item(ReplyButton(whisper_id))
         try:
-            await member.send(embed=e)
+            await member.send(embed=e, view=view)
         except discord.HTTPException:
+            await self.bot.db.execute("DELETE FROM whispers WHERE id=?", whisper_id)
             return "Die persoon heeft DMs uit staan."
         s = await self.bot.db.get(guild.id)
         log = guild.get_channel(s["modlog_channel"] or 0)
         if log:
-            le = embed(message[:1000], title="🤫 Whisper log")
+            le = embed(message[:1000], title="💬 Whisper reactie" if is_reply else "🤫 Whisper log")
             le.add_field(name="Van", value=f"{author} (`{author.id}`)")
             le.add_field(name="Naar", value=f"{member} (`{member.id}`)")
             try:
