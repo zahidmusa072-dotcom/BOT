@@ -1,7 +1,9 @@
-"""Makkelijke setup: één paneel met knoppen, plus .setup logs, .setup mute, .setup jail en .setup template.
+"""Makkelijke setup: één paneel met knoppen, plus .setup logs, .setup mute, .setup jail, .setup autorole en .setup template.
 
 Setup maakt alleen dingen aan die nog niet bestaan (op naam) en verwijdert nooit iets.
 """
+import asyncio
+
 import discord
 from discord.ext import commands
 
@@ -40,6 +42,7 @@ class Setup(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+        self._tasks: set[asyncio.Task] = set()
 
     # ================= de echte setup-stappen =================
     async def setup_logs(self, guild: discord.Guild) -> str:
@@ -131,6 +134,39 @@ class Setup(commands.Cog):
         await self.bot.db.update(guild.id, jail_role=role.id, jail_channel=channel.id)
         return f"**Jail** klaar: {role.mention} en {channel.mention}"
 
+    async def setup_autorole(self, guild: discord.Guild) -> str:
+        """Zet autorole aan met de @Member rol (maakt hem aan als hij nog niet bestaat)
+        en geeft hem ook aan de leden die er al zijn."""
+        data = await self.bot.db.get(guild.id)
+        role = _find(guild.roles, "Member")
+        new = role is None
+        if new:
+            role = await guild.create_role(name="Member", reason=REASON)
+        if role >= guild.me.top_role:
+            return f"❌ **Autorole**: {role.mention} staat boven mijn rol. Zet mijn rol hoger en probeer opnieuw."
+        if role.id not in data["autoroles"]:
+            data["autoroles"].append(role.id)
+            await self.bot.db.save(guild.id, data)
+        missing = [m for m in guild.members if not m.bot and role not in m.roles]
+        if missing:  # op de achtergrond, dan blijft het paneel snel
+            task = asyncio.create_task(self._give_role(missing, role))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        return (
+            f"**Autorole** aan: nieuwe leden krijgen meteen {role.mention}."
+            + (f"\n-# {len(missing)} leden die er al zijn krijgen hem nu ook (op de achtergrond)." if missing else "")
+            + ("\n-# De rol is nieuw aangemaakt." if new else "")
+        )
+
+    @staticmethod
+    async def _give_role(members: list[discord.Member], role: discord.Role):
+        for m in members:
+            try:
+                await m.add_roles(role, reason="Autorole (setup)")
+            except discord.HTTPException:
+                pass
+            await asyncio.sleep(0.5)  # rustig aan voor de rate limit
+
     async def setup_template(self, guild: discord.Guild) -> str:
         made = []
         staff = _find(guild.roles, "Staff")
@@ -169,6 +205,7 @@ class Setup(commands.Cog):
         lines = ["**Template** klaar" + (f": {', '.join(made)}" if made else ": alles bestond al.")]
         lines.append(await self.setup_logs(guild))
         lines.append(await self.setup_mute(guild))
+        lines.append(await self.setup_autorole(guild))
         return "\n\n".join(lines)
 
     # ================= paneel =================
@@ -182,11 +219,15 @@ class Setup(commands.Cog):
         mute_ok = bool(guild.get_role(data["mute_role"] or 0))
         jail_ok = bool(guild.get_role(data["jail_role"] or 0))
         tpl_ok = all(_find(guild.categories, c) for c, _, _ in TEMPLATE)
+        auto = [guild.get_role(i) for i in data["autoroles"]]
+        auto = [r for r in auto if r]
         return (
             f"{mark(logs_ok)} **Logs** · categorie met mod-, message-, member- en ticket-logs\n"
             f"{mark(mute_ok)} **Mute** · Muted rol op alle kanalen, voor `mute`\n"
             f"{mark(jail_ok)} **Jail** · jailed rol en een #jail kanaal\n"
-            f"{mark(tpl_ok)} **Template** · rollen, categorieën en kanalen, plus logs en mute"
+            f"{mark(bool(auto))} **Autorole** · nieuwe leden krijgen meteen "
+            + (" ".join(r.mention for r in auto) if auto else "@Member") + "\n"
+            f"{mark(tpl_ok)} **Template** · rollen, categorieën en kanalen, plus logs, mute en autorole"
         )
 
     async def panel(self, ctx) -> "SetupPanel":
@@ -224,6 +265,11 @@ class Setup(commands.Cog):
     async def setup_jail_cmd(self, ctx):
         """Maak de jailed rol en een #jail kanaal."""
         await self.run_and_reply(ctx, self.setup_jail, "Jail")
+
+    @setup_cmd.command(name="autorole", aliases=["autoroll", "member"])
+    async def setup_autorole_cmd(self, ctx):
+        """Zet autorole aan: iedereen krijgt automatisch de @Member rol."""
+        await self.run_and_reply(ctx, self.setup_autorole, "Autorole")
 
     @setup_cmd.command(name="template")
     async def setup_template_cmd(self, ctx):
@@ -323,7 +369,8 @@ class ResultView(discord.ui.LayoutView):
 
 
 class SetupPanel(discord.ui.LayoutView):
-    STEPS = (("Logs", "📜", "setup_logs"), ("Mute", "🔇", "setup_mute"), ("Jail", "⛓️", "setup_jail"))
+    STEPS = (("Logs", "📜", "setup_logs"), ("Mute", "🔇", "setup_mute"), ("Jail", "⛓️", "setup_jail"),
+             ("Autorole", "👤", "setup_autorole"))
 
     def __init__(self, cog: Setup, ctx, status: str, note: str | None = None, busy: bool = False):
         super().__init__(timeout=300)
@@ -345,7 +392,7 @@ class SetupPanel(discord.ui.LayoutView):
         tpl.callback = self.template
         row.add_item(tpl)
         box.add_item(row)
-        box.add_item(discord.ui.TextDisplay(f"-# Ook als command: `{ctx.clean_prefix}setup logs`, `mute`, `jail` of `template`"))
+        box.add_item(discord.ui.TextDisplay(f"-# Ook als command: `{ctx.clean_prefix}setup logs`, `mute`, `jail`, `autorole` of `template`"))
         self.add_item(box)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -390,7 +437,7 @@ class ConfirmTemplate(discord.ui.LayoutView):
         box = discord.ui.Container(accent_colour=C_LIME)
         box.add_item(discord.ui.TextDisplay("## Server template\nDit wordt aangemaakt. Wat al bestaat (zelfde naam) wordt overgeslagen, er wordt niets verwijderd."))
         box.add_item(discord.ui.Separator())
-        box.add_item(discord.ui.TextDisplay(f"**Rollen**: @Staff, @Member, @Muted\n{plan}\n**Sensa logs** (alleen staff): #mod-logs, #message-logs, #member-logs, #ticket-logs"))
+        box.add_item(discord.ui.TextDisplay(f"**Rollen**: @Staff, @Member (autorole: nieuwe leden krijgen hem meteen), @Muted\n{plan}\n**Sensa logs** (alleen staff): #mod-logs, #message-logs, #member-logs, #ticket-logs"))
         go = discord.ui.Button(label="Aanmaken", emoji="🏗️", style=discord.ButtonStyle.success)
         go.callback = self.go
         cancel = discord.ui.Button(label="Annuleren", style=discord.ButtonStyle.secondary)
