@@ -120,6 +120,10 @@ class Blacklisted(commands.CheckFailure):
     """Iemand op de blacklist probeert een command: de bot negeert het zonder melding."""
 
 
+class Restricted(commands.CheckFailure):
+    """Een lid mag dit command hier niet gebruiken (restricties). Met een tekst krijgt hij een korte hint."""
+
+
 def game_prefix(bot, content: str) -> str | None:
     """'wcf all', 'Wcf all' of 'w cf all': de game-prefix werkt alleen voor spel-commands,
     zodat gewone berichten die met een w beginnen nooit per ongeluk een command starten."""

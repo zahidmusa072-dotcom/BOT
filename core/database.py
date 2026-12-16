@@ -103,6 +103,25 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     },
     # Leden die de bot hier niet mogen gebruiken (commands, spellen, AI, whisper)
     "blacklist": [],
+    # Restricties voor gewone leden (admins zijn vrij). Regels gelden alleen als "enabled" aan staat.
+    "restrictions": {
+        "enabled": False,
+        "disabled": {},  # {"command": [kanaal ids]}; lege lijst = overal uit
+        "roles": {},  # {"command": [rol ids]}: alleen deze rollen mogen het command gebruiken
+        "channels": [],  # als hier kanalen staan: leden mogen alleen dáár commands gebruiken
+        "ignored": [],  # kanalen waar de bot leden helemaal negeert (ook de AI)
+    },
+    "autoroles": [],  # rollen die nieuwe leden meteen krijgen
+    "greet": {  # berichten bij joinen, weggaan en boosten: {"channel": id, "message": tekst}
+        "welcome": {"channel": None, "message": ""},
+        "goodbye": {"channel": None, "message": ""},
+        "boost": {"channel": None, "message": ""},
+    },
+    "autoresponders": {},  # {"trigger": "antwoord"}; een trigger die met * begint matcht ook midden in een bericht
+    "forcenick": {},  # {"user id": "naam"}: afgedwongen nicknames
+    "hardbans": [],  # user ids die verbannen blijven, ook als iemand ze unbant
+    "imute_role": None,
+    "rmute_role": None,
 }
 
 SCHEMA = """
@@ -142,6 +161,19 @@ CREATE TABLE IF NOT EXISTS staff_history (
 CREATE TABLE IF NOT EXISTS vm_channels (
     channel_id INTEGER PRIMARY KEY,
     guild_id INTEGER, owner_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS tempbans (
+    guild_id INTEGER, user_id INTEGER, until INTEGER,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS cases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER, user_id INTEGER, mod_id INTEGER,
+    action TEXT, reason TEXT, created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS afk (
+    guild_id INTEGER, user_id INTEGER, message TEXT, since INTEGER,
+    PRIMARY KEY (guild_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,

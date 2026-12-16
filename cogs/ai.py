@@ -243,6 +243,9 @@ class AIChat(commands.Cog):
         data = await self.bot.db.get(message.guild.id)
         if message.author.id in data.get("blacklist", []):  # geblokkeerd voor de bot
             return
+        restrictions = self.bot.get_cog("Restrictions")
+        if restrictions and await restrictions.ignores(message):  # kanaal dat de bot negeert
+            return
         if message.content.startswith(data["prefix"]):
             return
         if game_prefix(  # spel-commands zoals "wcf all" zijn geen chat

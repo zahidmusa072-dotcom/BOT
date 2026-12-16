@@ -20,6 +20,11 @@ class Moderation(commands.Cog):
         self.unmuter.cancel()
 
     async def modlog(self, guild: discord.Guild, action: str, target, moderator, reason: str = None, extra: str = None):
+        if hasattr(target, "id"):
+            await self.bot.db.execute(
+                "INSERT INTO cases (guild_id, user_id, mod_id, action, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                guild.id, target.id, getattr(moderator, "id", 0), action, reason or "", now(),
+            )
         s = await self.bot.db.get(guild.id)
         channel = guild.get_channel(s["modlog_channel"]) if s["modlog_channel"] else None
         if not channel:

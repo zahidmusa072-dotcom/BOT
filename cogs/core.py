@@ -23,6 +23,10 @@ CATEGORY_NAMES = {
     "Casino": "🎲 Casino",
     "Setup": "🧰 Setup",
     "Blacklist": "⛔ Blacklist",
+    "Restrictions": "🚧 Restricties",
+    "Info": "ℹ️ Info",
+    "ModPlus": "🔨 Moderatie extra",
+    "Greet": "👋 Welkom & automatisch",
 }
 
 
