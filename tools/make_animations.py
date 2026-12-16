@@ -256,6 +256,121 @@ def draw_mine(lit: float = 1.0) -> Image.Image:
     return sticker(im)
 
 
+# ---------------- VoiceMaster-iconen (stilstaand) ----------------
+# Eén stijl: een limoen symbool met inktrand. Alles op 128x128, getekend op 4x.
+VM_INK = (11, 12, 15, 255)
+VM_LIME = (198, 243, 107, 255)
+VM_WHITE = (240, 242, 245, 255)
+
+
+def _vm(draw_fn) -> Image.Image:
+    im = blank()
+    draw_fn(ImageDraw.Draw(im), im)
+    return sticker(im, 4.2)
+
+
+def vm_lock(open_: bool = False) -> Image.Image:
+    def fn(d, im):
+        if open_:  # de beugel staat open: naar rechts gedraaid
+            d.arc(P([(46, 10), (94, 60)]), 180, 360, fill=VM_WHITE, width=round(10 * S))
+            d.line(P([(94, 35), (94, 46)]), fill=VM_WHITE, width=round(10 * S))
+        else:
+            d.arc(P([(36, 12), (92, 64)]), 180, 360, fill=VM_WHITE, width=round(10 * S))
+            d.line(P([(36, 38), (36, 56)]), fill=VM_WHITE, width=round(10 * S))
+            d.line(P([(92, 38), (92, 56)]), fill=VM_WHITE, width=round(10 * S))
+        body = mask_of(lambda m: m.rounded_rectangle(P([(22, 52), (106, 118)]), radius=14 * S, fill=255))
+        paint(im, body, (220, 252, 150, 255), (150, 210, 60, 255))
+        d.ellipse(P([(56, 70), (72, 86)]), fill=VM_INK)
+        d.rounded_rectangle(P([(60, 80), (68, 102)]), radius=3 * S, fill=VM_INK)
+    return _vm(fn)
+
+
+def vm_ghost() -> Image.Image:
+    def fn(d, im):
+        pts = bezier((22, 70), (20, 12), (64, 12)) + bezier((64, 12), (108, 12), (106, 70))
+        pts += [(106, 112), (92, 100), (78, 114), (64, 100), (50, 114), (36, 100), (22, 112)]
+        m = mask_of(lambda mm: mm.polygon(P(pts), fill=255))
+        paint(im, m, (250, 251, 255, 255), (200, 206, 220, 255))
+        d.ellipse(P([(42, 46), (56, 64)]), fill=VM_INK)
+        d.ellipse(P([(72, 46), (86, 64)]), fill=VM_INK)
+        d.ellipse(P([(56, 72), (72, 84)]), fill=(70, 74, 90, 255))
+    return _vm(fn)
+
+
+def vm_eye() -> Image.Image:
+    def fn(d, im):
+        m = mask_of(lambda mm: mm.polygon(P(bezier((8, 64), (64, 4), (120, 64)) + bezier((120, 64), (64, 124), (8, 64))), fill=255))
+        paint(im, m, (250, 251, 255, 255), (214, 220, 230, 255))
+        ball(im, 64, 64, 26, (220, 252, 150, 255), (110, 180, 40, 255), gloss=False)
+        d = ImageDraw.Draw(im)
+        d.ellipse(P([(52, 52), (76, 76)]), fill=VM_INK)
+        d.ellipse(P([(56, 54), (64, 62)]), fill=VM_WHITE)
+    return _vm(fn)
+
+
+def vm_crown() -> Image.Image:
+    def fn(d, im):
+        pts = [(14, 46), (40, 70), (64, 24), (88, 70), (114, 46), (104, 104), (24, 104)]
+        m = mask_of(lambda mm: mm.polygon(P(pts), fill=255))
+        paint(im, m, (255, 232, 120, 255), (224, 150, 16, 255))
+        d = ImageDraw.Draw(im)
+        d.rounded_rectangle(P([(22, 98), (106, 114)]), radius=5 * S, fill=(200, 128, 12, 255))
+        for x, y, col in ((14, 46, VM_LIME), (64, 24, (255, 96, 110, 255)), (114, 46, VM_LIME)):
+            d.ellipse(P([(x - 8, y - 8), (x + 8, y + 8)]), fill=col)
+        d.ellipse(P([(58, 76), (70, 88)]), fill=(120, 200, 255, 255))
+    return _vm(fn)
+
+
+def vm_disconnect() -> Image.Image:
+    """Iemand eruit zetten: een poppetje met een rood kruis."""
+    def fn(d, im):
+        ball(im, 50, 40, 20, (250, 251, 255, 255), (196, 202, 216, 255), gloss=False)
+        body = mask_of(lambda mm: mm.pieslice(P([(14, 64), (86, 136)]), 180, 360, fill=255))
+        paint(im, body, (250, 251, 255, 255), (196, 202, 216, 255))
+        d = ImageDraw.Draw(im)
+        d.ellipse(P([(70, 64), (118, 112)]), fill=(242, 72, 80, 255))
+        d.line(P([(84, 78), (104, 98)]), fill=VM_WHITE, width=round(7 * S))
+        d.line(P([(104, 78), (84, 98)]), fill=VM_WHITE, width=round(7 * S))
+    return _vm(fn)
+
+
+def vm_music() -> Image.Image:
+    def fn(d, im):
+        d.polygon(P([(46, 28), (106, 14), (106, 30), (46, 44)]), fill=VM_LIME)
+        d.line(P([(48, 30), (48, 92)]), fill=VM_LIME, width=round(9 * S))
+        d.line(P([(104, 16), (104, 80)]), fill=VM_LIME, width=round(9 * S))
+        ball(im, 34, 94, 17, (220, 252, 150, 255), (110, 180, 40, 255))
+        ball(im, 90, 82, 17, (220, 252, 150, 255), (110, 180, 40, 255))
+    return _vm(fn)
+
+
+def vm_info() -> Image.Image:
+    def fn(d, im):
+        ball(im, 64, 64, 54, (120, 190, 255, 255), (40, 100, 220, 255))
+        d = ImageDraw.Draw(im)
+        d.ellipse(P([(56, 28), (72, 44)]), fill=VM_WHITE)
+        d.rounded_rectangle(P([(56, 52), (72, 100)]), radius=4 * S, fill=VM_WHITE)
+    return _vm(fn)
+
+
+def vm_sign(plus: bool) -> Image.Image:
+    def fn(d, im):
+        m = mask_of(lambda mm: mm.rounded_rectangle(P([(14, 14), (114, 114)]), radius=26 * S, fill=255))
+        paint(im, m, (220, 252, 150, 255), (140, 200, 56, 255))
+        d = ImageDraw.Draw(im)
+        d.rounded_rectangle(P([(32, 56), (96, 72)]), radius=5 * S, fill=VM_INK)
+        if plus:
+            d.rounded_rectangle(P([(56, 32), (72, 96)]), radius=5 * S, fill=VM_INK)
+    return _vm(fn)
+
+
+VM_ICONS = {
+    "lock": lambda: vm_lock(False), "unlock": lambda: vm_lock(True), "ghost": vm_ghost, "reveal": vm_eye,
+    "claim": vm_crown, "disconnect": vm_disconnect, "music": vm_music, "info": vm_info,
+    "increase": lambda: vm_sign(True), "decrease": lambda: vm_sign(False),
+}
+
+
 SYMBOLS = {"cherry": draw_cherry, "lemon": draw_lemon, "grape": draw_grape, "bell": draw_bell, "gem": draw_gem, "seven": draw_seven}
 
 
@@ -478,6 +593,7 @@ ANIMATIONS = {
 }
 # naam -> functie die een stilstaand plaatje tekent
 STATICS = {f"sensa_s_{name}": fn for name, fn in SYMBOLS.items()} | {"sensa_mine": draw_mine}
+STATICS |= {f"sensa_vm_{name}": fn for name, fn in VM_ICONS.items()}
 
 
 def to_gif_frame(im: Image.Image) -> Image.Image:

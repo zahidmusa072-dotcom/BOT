@@ -1,8 +1,17 @@
 """Eigen VoiceMaster: join-to-create kanalen met een knoppen-paneel en commands."""
+import asyncio
+import functools
+import io
+import logging
+import os
+
 import discord
 from discord.ext import commands
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from core.utils import embed, err, ok
+from core.utils import err, ok
+
+log = logging.getLogger(__name__)
 
 
 async def set_everyone(channel: discord.abc.GuildChannel, **perms):
@@ -71,67 +80,140 @@ class MemberSelectView(discord.ui.View):
         await interaction.response.edit_message(content=None, embed=ok(f"{', '.join(done) or 'niemand'} {label}."), view=None)
 
 
-class Interface(discord.ui.View):
-    """Paneel zoals het voorbeeld: 2 rijen van 5 grijze knoppen."""
+# ---------------- eigen design ----------------
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FONT_DIR = os.path.join(ROOT, "assets", "fonts")
+ICON_DIR = os.path.join(ROOT, "assets", "emoji", "static")
+LIME = 0xC6F36B
+RED = 0xE5484D
+
+# knop -> (label, uitleg, gewone emoji als de app-emoji niet lukt)
+BUTTONS = {
+    "lock": ("Lock", "niemand kan er meer in", "🔒"),
+    "unlock": ("Unlock", "iedereen mag weer joinen", "🔓"),
+    "ghost": ("Ghost", "verberg je kanaal", "👻"),
+    "reveal": ("Reveal", "maak het weer zichtbaar", "👁️"),
+    "claim": ("Claim", "word eigenaar als de owner weg is", "👑"),
+    "disconnect": ("Kick", "gooi iemand eruit", "🔌"),
+    "music": ("Music", "alleen jij + bots praten", "🎵"),
+    "info": ("Info", "status van je kanaal", "ℹ️"),
+    "increase": ("Limit +", "één plek erbij", "➕"),
+    "decrease": ("Limit −", "één plek eraf", "➖"),
+}
+ROWS = (("lock", "unlock", "ghost", "reveal", "claim"), ("disconnect", "music", "info", "increase", "decrease"))
+
+
+def _font(size: int, bold: bool = True):
+    names = ["SpaceGrotesk-Bold.ttf", "DejaVuSans-Bold.ttf"] if bold else ["SpaceGrotesk-Medium.ttf", "DejaVuSans.ttf"]
+    for name in names:
+        for path in (os.path.join(FONT_DIR, name), name):
+            try:
+                return ImageFont.truetype(path, size)
+            except OSError:
+                continue
+    return ImageFont.load_default()
+
+
+@functools.lru_cache(maxsize=64)
+def render_header(guild_name: str) -> bytes:
+    """De banner bovenaan het paneel: inktzwart, limoen accent, geluidsgolf en de tien iconen."""
+    W, H = 1200, 400
+    img = Image.new("RGBA", (W, H), (11, 12, 15, 255))
+    d = ImageDraw.Draw(img)
+    for x in range(0, W, 40):  # zacht raster
+        d.line([(x, 0), (x, H)], fill=(20, 22, 27))
+    for y in range(0, H, 40):
+        d.line([(0, y), (W, y)], fill=(20, 22, 27))
+    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse([780, 20, 1140, 280], fill=(198, 243, 107, 70))
+    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(90)))
+    d = ImageDraw.Draw(img)
+
+    # geluidsgolf rechts
+    bars = [30, 62, 104, 150, 118, 182, 136, 90, 160, 120, 74, 44, 22]
+    x0 = 760
+    for n, h in enumerate(bars):
+        x = x0 + n * 30
+        d.rounded_rectangle([x, 150 - h // 2, x + 16, 150 + h // 2], radius=8,
+                            fill=(198, 243, 107) if n % 3 else (236, 255, 190))
+
+    # tekst links
+    d.rounded_rectangle([64, 56, 64 + 150, 56 + 42], radius=21, fill=(198, 243, 107))
+    d.text((64 + 75, 56 + 21), "SENSA", font=_font(24), fill=(11, 12, 15), anchor="mm")
+    d.text((64, 120), "VoiceMaster", font=_font(96), fill=(240, 242, 245))
+    sub = guild_name if len(guild_name) <= 34 else guild_name[:33] + "…"
+    d.text((66, 236), f"Jouw kanaal, jouw regels  ·  {sub}", font=_font(30, bold=False), fill=(163, 166, 175))
+
+    # strook met de tien iconen onderaan
+    d.rounded_rectangle([48, 300, W - 48, 376], radius=22, fill=(18, 19, 24), outline=(42, 45, 53), width=2)
+    step = (W - 96) / len(BUTTONS)
+    for n, key in enumerate(BUTTONS):
+        try:
+            icon = Image.open(os.path.join(ICON_DIR, f"sensa_vm_{key}.png")).convert("RGBA").resize((52, 52), Image.LANCZOS)
+            img.alpha_composite(icon, (int(48 + step * n + step / 2 - 26), 312))
+        except OSError:
+            pass
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "PNG", optimize=True)
+    return buf.getvalue()
+
+
+class Panel:
+    """Wat elke knop doet. Wordt gebruikt door het nieuwe paneel én door oude panelen (zelfde custom_id)."""
 
     def __init__(self, cog: "VoiceMaster"):
-        super().__init__(timeout=None)
         self.cog = cog
 
     async def _owned(self, interaction: discord.Interaction, require_owner: bool = True):
         channel = await self.cog.user_channel(interaction.user)
         if not channel:
-            await interaction.response.send_message(embed=err("Je zit niet in een VoiceMaster kanaal."), ephemeral=True)
+            await interaction.response.send_message(view=Card("Je zit niet in een VoiceMaster kanaal.", RED), ephemeral=True)
             return None
         if require_owner and await self.cog.owner_id(channel) != interaction.user.id:
-            await interaction.response.send_message(embed=err("Je bent niet de eigenaar van dit kanaal."), ephemeral=True)
+            await interaction.response.send_message(view=Card("Je bent niet de eigenaar van dit kanaal.", RED), ephemeral=True)
             return None
         return channel
 
-    # ---- rij 1 ----
-    @discord.ui.button(emoji="🔒", style=discord.ButtonStyle.secondary, custom_id="vm:lock", row=0)
-    async def lock(self, i: discord.Interaction, _):
+    async def done(self, i: discord.Interaction, key: str, text: str, color: int = LIME):
+        await i.response.send_message(view=Card(f"{self.cog.e(key)}  {text}", color), ephemeral=True)
+
+    async def lock(self, i: discord.Interaction):
         if ch := await self._owned(i):
             await set_everyone(ch, connect=False)
-            await i.response.send_message(embed=ok(f"{ch.mention} is gelocked."), ephemeral=True)
+            await self.done(i, "lock", f"{ch.mention} is **gelocked**.")
 
-    @discord.ui.button(emoji="🔓", style=discord.ButtonStyle.secondary, custom_id="vm:unlock", row=0)
-    async def unlock(self, i: discord.Interaction, _):
+    async def unlock(self, i: discord.Interaction):
         if ch := await self._owned(i):
             await set_everyone(ch, connect=None)
-            await i.response.send_message(embed=ok(f"{ch.mention} is unlocked."), ephemeral=True)
+            await self.done(i, "unlock", f"{ch.mention} is **unlocked**.")
 
-    @discord.ui.button(emoji="👻", style=discord.ButtonStyle.secondary, custom_id="vm:ghost", row=0)
-    async def ghost(self, i: discord.Interaction, _):
+    async def ghost(self, i: discord.Interaction):
         if ch := await self._owned(i):
             await set_everyone(ch, view_channel=False)
-            await i.response.send_message(embed=ok(f"{ch.mention} is verborgen."), ephemeral=True)
+            await self.done(i, "ghost", f"{ch.mention} is **verborgen**.")
 
-    @discord.ui.button(emoji="👁️", style=discord.ButtonStyle.secondary, custom_id="vm:reveal", row=0)
-    async def reveal(self, i: discord.Interaction, _):
+    async def reveal(self, i: discord.Interaction):
         if ch := await self._owned(i):
             await set_everyone(ch, view_channel=None)
-            await i.response.send_message(embed=ok(f"{ch.mention} is weer zichtbaar."), ephemeral=True)
+            await self.done(i, "reveal", f"{ch.mention} is weer **zichtbaar**.")
 
-    @discord.ui.button(emoji="🎙️", style=discord.ButtonStyle.secondary, custom_id="vm:claim", row=0)
-    async def claim(self, i: discord.Interaction, _):
+    async def claim(self, i: discord.Interaction):
         ch = await self._owned(i, require_owner=False)
         if not ch:
             return
         owner = i.guild.get_member(await self.cog.owner_id(ch) or 0)
         if owner and owner in ch.members:
-            return await i.response.send_message(embed=err(f"{owner.mention} zit nog in het kanaal."), ephemeral=True)
+            return await self.done(i, "claim", f"{owner.mention} zit nog in het kanaal.", RED)
         await self.cog.set_owner(ch, i.user, owner)
-        await i.response.send_message(embed=ok("Je bent nu de eigenaar van dit kanaal."), ephemeral=True)
+        await self.done(i, "claim", "Je bent nu de **eigenaar** van dit kanaal.")
 
-    # ---- rij 2 ----
-    @discord.ui.button(emoji="🔌", style=discord.ButtonStyle.secondary, custom_id="vm:disconnect", row=1)
-    async def disconnect(self, i: discord.Interaction, _):
+    async def disconnect(self, i: discord.Interaction):
         if ch := await self._owned(i):
-            await i.response.send_message("Wie wil je disconnecten?", view=MemberSelectView(self.cog, ch, "reject"), ephemeral=True)
+            await i.response.send_message(
+                f"{self.cog.e('disconnect')} Wie wil je eruit gooien?", view=MemberSelectView(self.cog, ch, "reject"), ephemeral=True
+            )
 
-    @discord.ui.button(emoji="🎵", style=discord.ButtonStyle.secondary, custom_id="vm:music", row=1)
-    async def music(self, i: discord.Interaction, _):
+    async def music(self, i: discord.Interaction):
         """Music mode: alleen eigenaar + bots praten, maximale bitrate."""
         ch = await self._owned(i)
         if not ch:
@@ -141,63 +223,94 @@ class Interface(discord.ui.View):
             ow.speak = None
             await ch.set_permissions(i.guild.default_role, overwrite=ow)
             await ch.edit(bitrate=min(64000, int(i.guild.bitrate_limit)))
-            return await i.response.send_message(embed=ok("🎵 Music mode **uit**."), ephemeral=True)
+            return await self.done(i, "music", "Music mode **uit**.")
         ow.speak = False
         await ch.set_permissions(i.guild.default_role, overwrite=ow)
         for m in ch.members:
             if m.bot:
                 await ch.set_permissions(m, speak=True, connect=True)
         await ch.edit(bitrate=int(i.guild.bitrate_limit))
-        await i.response.send_message(
-            embed=ok("🎵 Music mode **aan**: alleen jij en bots kunnen praten, bitrate op maximaal."), ephemeral=True
-        )
+        await self.done(i, "music", "Music mode **aan**: alleen jij en bots praten, bitrate op max.")
 
-    @discord.ui.button(emoji="ℹ️", style=discord.ButtonStyle.secondary, custom_id="vm:info", row=1)
-    async def info(self, i: discord.Interaction, _):
+    async def info(self, i: discord.Interaction):
         ch = await self._owned(i, require_owner=False)
-        if not ch:
-            return
-        owner = await self.cog.owner_id(ch)
-        ow = ch.overwrites_for(i.guild.default_role)
-        e = embed(title=ch.name)
-        e.add_field(name="Eigenaar", value=f"<@{owner}>")
-        e.add_field(name="Leden", value=f"{len(ch.members)}/{ch.user_limit or '∞'}")
-        e.add_field(name="Bitrate", value=f"{ch.bitrate // 1000}kbps")
-        e.add_field(name="Gelocked", value="✅" if ow.connect is False else "❌")
-        e.add_field(name="Verborgen", value="✅" if ow.view_channel is False else "❌")
-        e.add_field(name="Music mode", value="✅" if ow.speak is False else "❌")
-        e.add_field(name="Aangemaakt", value=discord.utils.format_dt(ch.created_at, "R"))
-        await i.response.send_message(embed=e, ephemeral=True)
+        if ch:
+            await i.response.send_message(view=InfoCard(self.cog, ch, await self.cog.owner_id(ch)), ephemeral=True)
 
-    @discord.ui.button(emoji="➕", style=discord.ButtonStyle.secondary, custom_id="vm:increase", row=1)
-    async def increase(self, i: discord.Interaction, _):
+    async def increase(self, i: discord.Interaction):
         if ch := await self._owned(i):
             new = min(99, (ch.user_limit or len(ch.members)) + 1)
             await ch.edit(user_limit=new)
-            await i.response.send_message(embed=ok(f"Limiet verhoogd naar **{new}**."), ephemeral=True)
+            await self.done(i, "increase", f"Limiet is nu **{new}**.")
 
-    @discord.ui.button(emoji="➖", style=discord.ButtonStyle.secondary, custom_id="vm:decrease", row=1)
-    async def decrease(self, i: discord.Interaction, _):
+    async def decrease(self, i: discord.Interaction):
         if ch := await self._owned(i):
             if not ch.user_limit:
-                return await i.response.send_message(embed=err("Er is geen limiet om te verlagen."), ephemeral=True)
+                return await self.done(i, "decrease", "Er is geen limiet om te verlagen.", RED)
             new = ch.user_limit - 1
             await ch.edit(user_limit=new)
-            await i.response.send_message(embed=ok(f"Limiet verlaagd naar **{new or 'geen'}**."), ephemeral=True)
+            await self.done(i, "decrease", f"Limiet is nu **{new or 'geen'}**.")
 
 
-INTERFACE_USAGE = [
-    ("🔒", "Lock", "the voice channel"),
-    ("🔓", "Unlock", "the voice channel"),
-    ("👻", "Ghost", "the voice channel"),
-    ("👁️", "Reveal", "the voice channel"),
-    ("🎙️", "Claim", "the voice channel"),
-    ("🔌", "Disconnect", "a member"),
-    ("🎵", "Toggle", "music mode"),
-    ("ℹ️", "View", "channel information"),
-    ("➕", "Increase", "the user limit"),
-    ("➖", "Decrease", "the user limit"),
-]
+class Card(discord.ui.LayoutView):
+    """Kort antwoord in een kader (alleen zichtbaar voor jou)."""
+
+    def __init__(self, text: str, color: int = LIME):
+        super().__init__(timeout=None)
+        self.add_item(discord.ui.Container(discord.ui.TextDisplay(text), accent_colour=color))
+
+
+class InfoCard(discord.ui.LayoutView):
+    def __init__(self, cog: "VoiceMaster", ch: discord.VoiceChannel, owner: int | None):
+        super().__init__(timeout=None)
+        ow = ch.overwrites_for(ch.guild.default_role)
+
+        def state(on: bool, yes: str, no: str) -> str:
+            return f"`{yes}`" if on else f"`{no}`"
+
+        box = discord.ui.Container(accent_colour=LIME)
+        box.add_item(discord.ui.TextDisplay(f"### {cog.e('info')}  {ch.name}\n-# aangemaakt {discord.utils.format_dt(ch.created_at, 'R')}"))
+        box.add_item(discord.ui.Separator())
+        box.add_item(discord.ui.TextDisplay(
+            f"{cog.e('claim')} **Eigenaar** <@{owner}>\n"
+            f"{cog.e('increase')} **Leden** {len(ch.members)}/{ch.user_limit or '∞'}  ·  **Bitrate** {ch.bitrate // 1000}kbps\n"
+            f"{cog.e('lock')} **Toegang** {state(ow.connect is False, 'gelocked', 'open')}\n"
+            f"{cog.e('ghost')} **Zichtbaar** {state(ow.view_channel is False, 'verborgen', 'zichtbaar')}\n"
+            f"{cog.e('music')} **Music mode** {state(ow.speak is False, 'aan', 'uit')}"
+        ))
+        self.add_item(box)
+
+
+def _button(cog: "VoiceMaster", panel: Panel, key: str) -> discord.ui.Button:
+    style = discord.ButtonStyle.danger if key == "disconnect" else discord.ButtonStyle.secondary
+    btn = discord.ui.Button(emoji=cog.e(key), style=style, custom_id=f"vm:{key}")
+
+    async def callback(interaction: discord.Interaction):
+        await getattr(panel, key)(interaction)
+
+    btn.callback = callback
+    return btn
+
+
+class Interface(discord.ui.LayoutView):
+    """Het VoiceMaster paneel in Sensa-stijl: banner, korte uitleg en 2 rijen van 5 knoppen.
+    De custom_id's (vm:lock ...) zijn gelijk aan het oude paneel, dus oude panelen blijven werken."""
+
+    def __init__(self, cog: "VoiceMaster", join: discord.abc.GuildChannel | None = None, banner: bool = True):
+        super().__init__(timeout=None)
+        panel = Panel(cog)
+        box = discord.ui.Container(accent_colour=LIME)
+        if banner:
+            box.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://voicemaster.png")))
+        start = f"Join {join.mention} en je krijgt meteen je eigen kanaal." if join else "Join het **Join to Create** kanaal voor je eigen kanaal."
+        box.add_item(discord.ui.TextDisplay(f"### Bedien je voice kanaal\n{start}\n-# Alleen de eigenaar kan de knoppen gebruiken, behalve Claim en Info."))
+        box.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.large))
+        for row in ROWS:
+            box.add_item(discord.ui.TextDisplay("\n".join(f"{cog.e(k)}  **{BUTTONS[k][0]}** — {BUTTONS[k][1]}" for k in row)))
+            box.add_item(discord.ui.ActionRow(*(_button(cog, panel, k) for k in row)))
+        box.add_item(discord.ui.Separator())
+        box.add_item(discord.ui.TextDisplay("-# Sensa VoiceMaster  ·  `.vm` voor alle commands"))
+        self.add_item(box)
 
 
 class VoiceMaster(commands.Cog):
@@ -205,9 +318,32 @@ class VoiceMaster(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+        self.emoji: dict[str, str] = {key: fb for key, (_, _, fb) in BUTTONS.items()}
+
+    def e(self, key: str) -> str:
+        return self.emoji.get(key, "")
 
     async def cog_load(self):
-        self.bot.add_view(Interface(self))
+        self.bot.add_view(Interface(self, banner=False))  # knoppen blijven werken na een herstart
+        self._emoji_task = asyncio.create_task(self.setup_emoji())
+
+    async def setup_emoji(self):
+        """Eigen iconen als app-emoji (sensa_vm_lock ...). Lukt het niet, dan blijven de gewone emoji."""
+        try:
+            await self.bot.wait_until_ready()
+            existing = {e.name: e for e in await self.bot.fetch_application_emojis()}
+        except Exception as e:
+            return log.warning("Kon de app-emoji niet ophalen: %s", e)
+        for key in BUTTONS:
+            name = f"sensa_vm_{key}"
+            if name in existing:
+                self.emoji[key] = str(existing[name])
+                continue
+            try:
+                with open(os.path.join(ICON_DIR, f"{name}.png"), "rb") as f:
+                    self.emoji[key] = str(await self.bot.create_application_emoji(name=name, image=f.read()))
+            except Exception as e:
+                log.warning("Kon de emoji %s niet instellen: %s", name, e)
 
     async def cog_check(self, ctx):
         # Subcommands erven de guild_only van de group niet (invoke_without_command=True).
@@ -244,21 +380,13 @@ class VoiceMaster(commands.Cog):
         return join, interface
 
     async def send_interface(self, channel: discord.TextChannel):
-        e = discord.Embed(
-            title="VoiceMaster Interface",
-            description="Use the buttons below to control your voice channel.",
-            color=0x2B2D31,
+        s = (await self.bot.db.get(channel.guild.id))["voicemaster"]
+        join = channel.guild.get_channel(s.get("join_channel") or 0)
+        data = await asyncio.to_thread(render_header, channel.guild.name)
+        await channel.send(
+            view=Interface(self, join), file=discord.File(io.BytesIO(data), "voicemaster.png"),
+            allowed_mentions=discord.AllowedMentions.none(),
         )
-        e.add_field(
-            name="Button Usage",
-            value="\n".join(f"{emoji} — `{word}` {rest}" for emoji, word, rest in INTERFACE_USAGE),
-            inline=False,
-        )
-        if channel.guild.icon:
-            e.set_thumbnail(url=channel.guild.icon.url)
-        elif self.bot.user:
-            e.set_thumbnail(url=self.bot.user.display_avatar.url)
-        await channel.send(embed=e, view=Interface(self))
 
     # ---------------- listener ----------------
     @commands.Cog.listener()
