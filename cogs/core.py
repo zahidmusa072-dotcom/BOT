@@ -32,6 +32,7 @@ CATEGORY_NAMES = {
     "Levels": "⭐ Levels",
     "ServerTools": "🧩 Reaction roles, starboard & meer",
     "LastFM": "🎵 Last.fm",
+    "Media": "🖼️ Gif, foto & wallpaper",
 }
 
 

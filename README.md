@@ -28,6 +28,7 @@ Alles-in-één bot met prefix `.` en een eigen web dashboard.
 | ⭐ Levels | Standaard uit: `.levels on`. Xp voor berichten (één keer per minuut), `.rank` met een eigen kaart, `.levels` voor de top 10, `.levelrole 5 @rol` |
 | 🧩 Server tools | `.reactionrole add <bericht-link> <emoji> @rol`, `.starboard #kanaal [aantal]`, `.sticky #kanaal <tekst>`, `.counter members/humans/bots/boosts` |
 | 🎵 Last.fm | `.lastfm set <naam>`, `.fm` (wat je nu luistert), `.topartists [7d/1m/1y/all]`. Nodig: `LASTFM_API_KEY` in de .env |
+| 🖼️ Media | `.wallpaper bergen` (Wallhaven) en `.pic amsterdam` (Openverse) werken zonder sleutel, `.gif blije kat` met een gratis `GIPHY_API_KEY`. Alleen nette resultaten, met een knop **Volgende** |
 | 🌐 Dashboard | login met Discord, alle modules instellen, panelen versturen, giveaways starten, staff leaderboard |
 
 ---
