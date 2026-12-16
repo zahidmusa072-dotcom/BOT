@@ -1,7 +1,13 @@
 @echo off
 setlocal enabledelayedexpansion
 chcp 65001 >nul
-cd /d "%~dp0"
+
+rem Draai vanuit een kopie: git pull mag dit bestand dan veilig vervangen terwijl de bot draait.
+if /i not "%~1"=="__run" (
+    copy /y "%~f0" "%TEMP%\sensa_start.bat" >nul && "%TEMP%\sensa_start.bat" __run "%~dp0."
+    exit /b
+)
+cd /d "%~2"
 title Sensa bot
 
 rem ---- Python zoeken ----
@@ -13,6 +19,16 @@ if not defined PY (
 if not defined PY goto nopython
 %PY% --version >nul 2>nul || goto nopython
 
+rem ---- Nieuwste versie ophalen (deploy) ----
+where git >nul 2>nul && if exist ".git" (
+    echo.
+    echo  Nieuwste versie ophalen...
+    git pull --ff-only || (
+        echo  [LET OP] Updaten lukte niet ^(zie hierboven^). De bot start met de huidige versie.
+        echo  Heb je zelf bestanden aangepast? Typ dan: git stash  en start opnieuw.
+    )
+)
+
 rem ---- Eerste keer: installeren ----
 if not exist "venv\Scripts\python.exe" (
     echo.
@@ -21,6 +37,9 @@ if not exist "venv\Scripts\python.exe" (
     %PY% -m venv venv || goto installfail
     "venv\Scripts\python.exe" -m pip install --upgrade pip >nul
     "venv\Scripts\python.exe" -m pip install -r requirements.txt || goto installfail
+) else (
+    rem nieuwe pakketten uit een update installeren, snel als alles er al is
+    "venv\Scripts\python.exe" -m pip install -q -r requirements.txt || goto installfail
 )
 
 rem ---- Eerste keer: token vragen ----
@@ -44,10 +63,23 @@ if not exist "sensa\.env" (
     echo  Opgeslagen in sensa\.env ^(meer instellingen: zie sensa\.env.example^)
 )
 
+set /a CRASHES=0
+:run
 echo.
 echo  Bot wordt gestart... Laat dit venster open. Sluiten = bot offline.
 echo.
 "venv\Scripts\python.exe" sensa\bot.py
+if errorlevel 1 (
+    set /a CRASHES+=1
+    if !CRASHES! lss 5 (
+        echo.
+        echo  De bot is gecrasht. Over 10 seconden start hij opnieuw ^(poging !CRASHES! van 5^)...
+        timeout /t 10 /nobreak >nul
+        goto run
+    )
+    echo.
+    echo  De bot is 5 keer gecrasht. Maak een screenshot van dit venster.
+)
 echo.
 echo  De bot is gestopt.
 pause
