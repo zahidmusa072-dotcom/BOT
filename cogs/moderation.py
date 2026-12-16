@@ -54,7 +54,7 @@ class Moderation(commands.Cog):
             return
         await self.dm(user, ctx.guild, "verbannen", reason)
         await ctx.guild.ban(user, reason=f"{ctx.author}: {reason or 'geen reden'}", delete_message_seconds=0)
-        await ctx.send(embed=ok(f"**{user}** is verbannen."))
+        await ctx.send(embed=ok(f"**{user}** has been banned."))
         await self.modlog(ctx.guild, "Ban", user, ctx.author, reason)
 
     @commands.command()
@@ -67,7 +67,7 @@ class Moderation(commands.Cog):
             await ctx.guild.unban(user, reason=f"{ctx.author}: {reason or 'geen reden'}")
         except discord.NotFound:
             return await ctx.send(embed=err("Deze gebruiker is niet verbannen."))
-        await ctx.send(embed=ok(f"**{user}** is unbanned."))
+        await ctx.send(embed=ok(f"**{user}** has been unbanned."))
         await self.modlog(ctx.guild, "Unban", user, ctx.author, reason)
 
     @commands.command()
@@ -409,7 +409,7 @@ class Moderation(commands.Cog):
             ctx.guild.id, member.id, json.dumps(removed),
         )
         await member.edit(roles=keep + [role], reason=f"jail door {ctx.author}")
-        await ctx.send(embed=ok(f"**{member}** zit nu in de jail."))
+        await ctx.send(embed=ok(f"**{member}** has been jailed."))
         await self.modlog(ctx.guild, "Jail", member, ctx.author, reason)
 
     @commands.command()
@@ -429,7 +429,7 @@ class Moderation(commands.Cog):
                     roles.append(r)
         await member.edit(roles=roles, reason=f"unjail door {ctx.author}")
         await self.bot.db.execute("DELETE FROM jailed WHERE guild_id=? AND user_id=?", ctx.guild.id, member.id)
-        await ctx.send(embed=ok(f"**{member}** is uit de jail gehaald."))
+        await ctx.send(embed=ok(f"**{member}** has been unjailed."))
         await self.modlog(ctx.guild, "Unjail", member, ctx.author)
 
     # ---------------- snipe ----------------

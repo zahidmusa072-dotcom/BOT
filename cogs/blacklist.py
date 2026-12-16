@@ -60,7 +60,7 @@ class Blacklist(commands.Cog):
         data["blacklist"].append(member.id)
         await self.bot.db.save(guild.id, data)
         await self.log(guild, "Blacklist", member, actor)
-        return ok(f"**{member}** staat op de blacklist en kan de bot hier niet meer gebruiken.")
+        return ok(f"**{member}** has been blacklisted.")
 
     async def remove(self, guild: discord.Guild, actor: discord.Member, user: discord.abc.User) -> discord.Embed:
         data = await self.bot.db.get(guild.id)
@@ -69,7 +69,7 @@ class Blacklist(commands.Cog):
         data["blacklist"].remove(user.id)
         await self.bot.db.save(guild.id, data)
         await self.log(guild, "Blacklist verwijderd", user, actor)
-        return ok(f"**{user}** is van de blacklist gehaald.")
+        return ok(f"**{user}** has been unblacklisted.")
 
     async def listing(self, guild: discord.Guild) -> discord.Embed:
         ids = (await self.bot.db.get(guild.id))["blacklist"]
