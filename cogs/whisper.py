@@ -4,6 +4,7 @@ import io
 
 import aiohttp
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 from core import config
@@ -96,33 +97,60 @@ class Whisper(commands.Cog):
         await self.bot.db.update(ctx.guild.id, "whisper", auto_transcribe=state)
         await ctx.send(embed=ok(f"Auto-transcriptie **{'aan' if state else 'uit'}**."))
 
-    @commands.command(aliases=["fluister", "w"])
-    @commands.guild_only()
-    @commands.cooldown(1, 30, commands.BucketType.user)
-    async def whisper(self, ctx, member: discord.Member, *, message: str):
-        """Stuur iemand anoniem een bericht via DM (staff kan dit in de modlog zien)."""
-        try:
-            await ctx.message.delete()
-        except discord.HTTPException:
-            pass
+    async def send_whisper(self, guild: discord.Guild, author: discord.abc.User, member: discord.Member, message: str) -> str | None:
+        """Stuurt het anonieme bericht via DM en logt het voor staff. Geeft een foutmelding terug als het niet lukt."""
         if member.bot:
-            return await ctx.send(embed=err("Je kunt niet fluisteren naar een bot."), delete_after=5)
-        e = embed(message[:2000], title=f"🤫 Iemand fluistert je iets toe vanuit {ctx.guild.name}")
+            return "Je kunt niet fluisteren naar een bot."
+        if member.id == author.id:
+            return "Je kunt niet naar jezelf fluisteren."
+        e = embed(message[:2000], title=f"🤫 Iemand fluistert je iets toe vanuit {guild.name}")
         try:
             await member.send(embed=e)
         except discord.HTTPException:
-            return await ctx.send(embed=err("Die persoon heeft DMs uit staan."), delete_after=5)
-        await ctx.send(embed=ok(f"Gefluisterd naar {member.display_name}."), delete_after=5)
-        s = await self.bot.db.get(ctx.guild.id)
-        log = ctx.guild.get_channel(s["modlog_channel"] or 0)
+            return "Die persoon heeft DMs uit staan."
+        s = await self.bot.db.get(guild.id)
+        log = guild.get_channel(s["modlog_channel"] or 0)
         if log:
             le = embed(message[:1000], title="🤫 Whisper log")
-            le.add_field(name="Van", value=f"{ctx.author} (`{ctx.author.id}`)")
+            le.add_field(name="Van", value=f"{author} (`{author.id}`)")
             le.add_field(name="Naar", value=f"{member} (`{member.id}`)")
             try:
                 await log.send(embed=le)
             except discord.HTTPException:
                 pass
+        return None
+
+    @commands.command(aliases=["fluister", "w"])
+    @commands.guild_only()
+    @commands.cooldown(1, 30, commands.BucketType.user)
+    async def whisper(self, ctx, member: discord.Member, *, message: str):
+        """Stuur iemand anoniem een bericht via DM (staff kan dit in de modlog zien). Kan ook met /whisper."""
+        try:
+            await ctx.message.delete()
+        except discord.HTTPException:
+            pass
+        problem = await self.send_whisper(ctx.guild, ctx.author, member, message)
+        if problem:
+            return await ctx.send(embed=err(problem), delete_after=5)
+        await ctx.send(embed=ok(f"Gefluisterd naar {member.display_name}."), delete_after=5)
+
+    @app_commands.command(name="whisper", description="Stuur iemand anoniem een bericht via DM (staff kan zien van wie het komt)")
+    @app_commands.describe(lid="Naar wie wil je fluisteren?", bericht="Wat wil je zeggen?")
+    @app_commands.guild_only()
+    @app_commands.checks.cooldown(1, 30)
+    async def whisper_slash(self, interaction: discord.Interaction, lid: discord.Member, bericht: app_commands.Range[str, 1, 2000]):
+        # Bij een /-command ziet niemand in het kanaal dat je iets stuurt: het antwoord is alleen voor jou.
+        await interaction.response.defer(ephemeral=True)
+        problem = await self.send_whisper(interaction.guild, interaction.user, lid, bericht)
+        await interaction.followup.send(embed=err(problem) if problem else ok(f"Gefluisterd naar {lid.display_name}."), ephemeral=True)
+
+    async def cog_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
+        if isinstance(error, app_commands.CommandOnCooldown):
+            msg = f"Rustig aan! Probeer opnieuw over {error.retry_after:.0f}s."
+            if interaction.response.is_done():
+                return await interaction.followup.send(embed=err(msg), ephemeral=True)
+            return await interaction.response.send_message(embed=err(msg), ephemeral=True)
+        raise error
 
 
 async def setup(bot):

@@ -45,6 +45,27 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONT_DIR = os.path.join(ROOT, "assets", "fonts")
 EMOJI_PATH = os.path.join(ROOT, "assets", "emoji", "cash.png")  # emoji (128x128)
 CASH_ICON_PATH = os.path.join(ROOT, "assets", "emoji", "cash_512.png")  # groot, voor afbeeldingen
+EMOJI_DIR = os.path.join(ROOT, "assets", "emoji")  # eigen emoji, getekend door tools/make_animations.py
+# sleutel -> (naam van de app-emoji, bestand, gewone emoji als de upload niet lukt)
+ANIM_EMOJI = {  # geanimeerd: alleen als GAME_ANIMATIONS aan staat
+    "coin": ("sensa_coin", "anim/sensa_coin.gif", "🪙"),
+    "card": ("sensa_card", "anim/sensa_card.gif", "🎴"),
+    "reel": ("sensa_reel", "anim/sensa_reel.gif", "🎰"),
+    "gem": ("sensa_gem", "anim/sensa_gem.gif", "@s_gem"),  # @ = val terug op een andere emoji
+    "boom": ("sensa_boom", "anim/sensa_boom.gif", "💥"),
+    "cashwin": ("sensa_cashwin", "anim/sensa_cashwin.gif", "@cash"),
+    "draw": ("sensa_draw", "anim/sensa_draw.gif", "🎟️"),
+}
+STATIC_EMOJI = {  # stilstaand: de slots-symbolen en de mijn
+    "s_cherry": ("sensa_s_cherry", "static/sensa_s_cherry.png", "🍒"),
+    "s_lemon": ("sensa_s_lemon", "static/sensa_s_lemon.png", "🍋"),
+    "s_grape": ("sensa_s_grape", "static/sensa_s_grape.png", "🍇"),
+    "s_bell": ("sensa_s_bell", "static/sensa_s_bell.png", "🔔"),
+    "s_gem": ("sensa_s_gem", "static/sensa_s_gem.png", "💎"),
+    "s_seven": ("sensa_s_seven", "static/sensa_s_seven.png", "7️⃣"),
+    "mine": ("sensa_mine", "static/sensa_mine.png", "💣"),
+}
+COIN_SECONDS = 1.3  # zo lang draait de munt voor de uitslag komt
 
 # Sensa kleuren
 INK = (11, 12, 15)
@@ -169,15 +190,17 @@ def _cash_icon(size: int) -> "Image.Image":
     return Image.open(CASH_ICON_PATH).convert("RGBA").resize((size, size), Image.LANCZOS)
 
 
-@functools.lru_cache(maxsize=37)
-def _wheel(win: int) -> "Image.Image":
-    """Het wiel voor één winnend nummer (560x560). Gecachet, zodat een spin geen wiel opnieuw tekent."""
+@functools.lru_cache(maxsize=38)
+def _wheel(win: int | None) -> "Image.Image":
+    """Het wiel voor één winnend nummer (560x560). Gecachet, zodat een spin geen wiel opnieuw tekent.
+
+    Met win=None: het kale wiel (0 bovenaan, zonder bal, pijl of uitslag) voor de draai-animatie."""
     S = 2
     img = Image.new("RGB", (560 * S, 560 * S), INK)
     d = ImageDraw.Draw(img)
     cx, cy, n = 280 * S, 280 * S, len(WHEEL)
     step = 360 / n
-    off = -WHEEL.index(win) * step
+    off = -WHEEL.index(win) * step if win is not None else 0
     d.ellipse([cx - 236 * S, cy - 236 * S, cx + 236 * S, cy + 236 * S], fill=(21, 22, 27), outline=BORDER_2, width=2 * S)
 
     def seg(r_out, r_in, a0, a1, fill, outline, w):
@@ -210,6 +233,9 @@ def _wheel(win: int) -> "Image.Image":
     for k in range(8):
         a = math.radians(k * 45 - 90)
         d.line([(cx + 60 * S * math.cos(a), cy + 60 * S * math.sin(a)), (cx + 132 * S * math.cos(a), cy + 132 * S * math.sin(a))], fill=(36, 38, 45), width=2 * S)
+    if win is None:
+        d.ellipse([cx - 62 * S, cy - 62 * S, cx + 62 * S, cy + 62 * S], fill=(21, 22, 27), outline=BORDER_2, width=2 * S)
+        return img.resize((560, 560), Image.LANCZOS)
     hub = {"red": RED, "black": CHIP, "green": GREEN}[color_of(win)]
     d.ellipse([cx - 62 * S, cy - 62 * S, cx + 62 * S, cy + 62 * S], fill=hub, outline=(255, 255, 255), width=2 * S)
     d.text((cx, cy + 2 * S), str(win), font=_font(58 * S), fill=(255, 255, 255), anchor="mm")
@@ -218,6 +244,83 @@ def _wheel(win: int) -> "Image.Image":
     top = cy - 240 * S
     d.polygon([(cx - 13 * S, top), (cx + 13 * S, top), (cx, top + 24 * S)], fill=LIME, outline=INK, width=2 * S)
     return img.resize((560, 560), Image.LANCZOS)
+
+
+SPIN_FRAMES = 20
+SPIN_MS = 60
+SPIN_SECONDS = SPIN_FRAMES * SPIN_MS / 1000 + 0.5  # zo lang blijft de draai-GIF staan voor de uitslag komt
+
+
+@functools.lru_cache(maxsize=37)
+def render_spin(win: int) -> bytes:
+    """GIF (448x240) waarin het wiel uitdraait op het winnende nummer. Gecachet per nummer.
+
+    Het wiel draait met de klok mee en remt af; de bal rolt de andere kant op en valt bovenaan
+    in het vakje onder de pijl. Het laatste beeldje toont de uitslag en blijft staan.
+    Bewust klein en met weinig kleuren (~200 KB), zodat versturen snel gaat."""
+    wh = 240
+    W, H = wh * 624 // 336, wh
+    u = wh / 336  # alle maten zijn bedacht op 336px hoog
+    k = wh / 560
+    cx = cy = wh / 2
+    face = _wheel(None).resize((wh, wh), Image.LANCZOS)
+    final_angle = WHEEL.index(win) * 360 / len(WHEEL)  # zoveel linksom draaien zet het nummer bovenaan
+
+    def px(v: float) -> int:
+        return round(v * u)
+
+    base = Image.new("RGB", (W, H), INK)
+    d = ImageDraw.Draw(base)
+    x0 = wh + px(4)
+    d.rounded_rectangle([x0, px(24), x0 + px(18), px(42)], radius=px(5), fill=LIME)
+    d.text((x0 + px(9), px(33)), "S", font=_font(px(11)), fill=INK, anchor="mm")
+    d.text((x0 + px(24), px(33)), "Roulette", font=_font(px(13)), fill=TEXT, anchor="lm")
+
+    def compose(angle: float, ball: float, t: float) -> "Image.Image":
+        im = base.copy()
+        im.paste(face.rotate(angle, resample=Image.BICUBIC, fillcolor=INK), (0, 0))
+        dd = ImageDraw.Draw(im)
+        dd.text((cx, cy + 1), "S", font=_font(px(34)), fill=LIME, anchor="mm")
+        a = math.radians(ball)
+        bx, by = cx + 154 * k * math.sin(a), cy - 154 * k * math.cos(a)
+        r = 5.5 * u
+        dd.ellipse([bx - r, by - r, bx + r, by + r], fill=(244, 244, 245), outline=INK)
+        top = cy - 240 * k
+        dd.polygon([(cx - px(8), top), (cx + px(8), top), (cx, top + px(14))], fill=LIME, outline=INK)
+        dots = "." * (1 + int(t * 6) % 3)
+        dd.text((x0, px(150)), "Spinning" + dots, font=_font(px(30)), fill=TEXT, anchor="lm")
+        dd.text((x0, px(182)), "No more bets", font=_font(px(13), bold=False), fill=MUTED, anchor="lm")
+        return im
+
+    frames = []
+    for i in range(SPIN_FRAMES):
+        t = i / (SPIN_FRAMES - 1)
+        left = (1 - t) ** 3  # ease-out: snel beginnen, langzaam uitdraaien
+        frames.append(compose(final_angle + 900 * left, -620 * left, t))
+
+    # laatste beeldje: de uitslag
+    last = base.copy()
+    last.paste(_wheel(win).resize((wh, wh), Image.LANCZOS), (0, 0))
+    dl = ImageDraw.Draw(last)
+    hub = {"red": RED, "black": CHIP, "green": GREEN}[color_of(win)]
+    dl.rounded_rectangle([x0, px(118), x0 + px(64), px(182)], radius=px(15), fill=hub)
+    dl.text((x0 + px(32), px(150)), str(win), font=_font(px(34)), fill=(255, 255, 255), anchor="mm")
+    dl.text((x0 + px(76), px(150)), f"{color_of(win).capitalize()} {win}", font=_font(px(26)), fill=TEXT, anchor="lm")
+    frames.append(last)
+
+    # één gedeeld kleurenpalet voor alle beeldjes: klein bestand en geen flikkering
+    # (met een strook van de merkkleuren erbij, anders verdwijnen limoen en groen uit het palet)
+    both = Image.new("RGB", (W * 2, H + 60))
+    both.paste(frames[0], (0, 0))
+    both.paste(last, (W, 0))
+    key = [LIME, GREEN, RED, (255, 107, 111), CHIP, (255, 255, 255), TEXT, MUTED]
+    for i, col in enumerate(key):
+        both.paste(col, (i * W * 2 // len(key), H, (i + 1) * W * 2 // len(key), H + 60))
+    palette = both.quantize(28, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    gif = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
+    buf = io.BytesIO()
+    gif[0].save(buf, "GIF", save_all=True, append_images=gif[1:], duration=[SPIN_MS] * SPIN_FRAMES + [6000], loop=0)
+    return buf.getvalue()
 
 
 def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, result: int, balance: int, history: list[int]) -> io.BytesIO:
@@ -291,6 +394,62 @@ def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, 
     return buf
 
 
+# ---------------- animatie in stappen ----------------
+class TextView(discord.ui.LayoutView):
+    """Een kader met alleen tekst (en optioneel een afbeelding): een tussenstap van een animatie."""
+
+    def __init__(self, text: str, color: int = C_LIME, image: str | None = None):
+        super().__init__(timeout=None)
+        box = discord.ui.Container(accent_colour=color)
+        if image:
+            box.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem(image)))
+        box.add_item(discord.ui.TextDisplay(text))
+        self.add_item(box)
+
+
+class Stage:
+    """Eén bericht dat in stappen wordt bijgewerkt. Zo ontstaat de animatie:
+    show(tussenstap) -> even wachten -> show(volgende stap) -> ... -> show(uitslag).
+
+    De eerste show() stuurt het bericht (of werkt het bericht van een knop bij),
+    elke volgende show() bewerkt datzelfde bericht."""
+
+    def __init__(self, ctx, interaction: discord.Interaction | None = None):
+        self.ctx, self.interaction = ctx, interaction
+        self.message = None
+        self.started = False
+
+    async def show(self, view, file: discord.File | None = None):
+        kw = {"view": view}
+        try:
+            if not self.started:
+                self.started = True
+                if self.interaction:
+                    if file:
+                        kw["attachments"] = [file]
+                    await self.interaction.response.edit_message(**kw)
+                    self.message = self.interaction.message
+                else:
+                    if file:
+                        kw["file"] = file
+                    self.message = await self.ctx.send(allowed_mentions=discord.AllowedMentions.none(), **kw)
+            else:
+                if file:
+                    kw["attachments"] = [file]
+                if self.interaction:
+                    await self.interaction.edit_original_response(**kw)
+                else:
+                    await self.message.edit(**kw)
+        except discord.HTTPException:  # bericht verwijderd tijdens de animatie
+            return
+        if hasattr(view, "message"):
+            view.message = self.message
+
+    @staticmethod
+    async def wait(seconds: float):
+        await asyncio.sleep(seconds)
+
+
 # ---------------- mines (Components V2) ----------------
 class MinesView(discord.ui.LayoutView):
     def __init__(self, cog: "Games", ctx: commands.Context, bet: int, mines: int):
@@ -316,8 +475,9 @@ class MinesView(discord.ui.LayoutView):
         b = discord.ui.Button(style=discord.ButtonStyle.secondary, label="​", disabled=shown)
         if shown:
             b.label = None
-            b.emoji = "💣" if i in self.mine_set else "💎"
-            if i in self.opened:
+            b.emoji = self.cog.a("mine") if i in self.mine_set else self.cog.a("s_gem")
+            if i in self.opened:  # zelf geopend: bewegende diamant, of een knal op de mijn
+                b.emoji = self.cog.a("boom") if i in self.mine_set else self.cog.a("gem")
                 b.style = discord.ButtonStyle.danger if i in self.mine_set else discord.ButtonStyle.success
 
         async def click(interaction: discord.Interaction, i=i):
@@ -364,7 +524,7 @@ class MinesView(discord.ui.LayoutView):
         hint = {
             "play": f"Find gems, dodge the mines. Next tile **x{mines_multiplier(self.safe + 1, self.mines):.2f}**",
             "lost": "Boom. The bet is gone.",
-            "won": f"Paid out {e} **{fmt(self.payout)}** after {self.safe} gems.",
+            "won": f"Paid out {self.cog.a('cashwin')} **{fmt(self.payout)}** after {self.safe} gems.",
         }[self.state]
         box.add_item(discord.ui.TextDisplay(f"-# {hint}"))
         self.add_item(box)
@@ -522,6 +682,15 @@ class Games(commands.Cog):
         self.history: dict[int, list[int]] = {}
         self.claim_locks: dict[int, asyncio.Lock] = {}
         self.cash_emoji = config.CASH_EMOJI or FALLBACK_EMOJI
+        self.anim: dict[str, str] = {key: fb for key, (_, _, fb) in (ANIM_EMOJI | STATIC_EMOJI).items()}
+
+    def a(self, key: str) -> str:
+        """Een eigen emoji: geanimeerd ('coin', 'reel', 'card', 'gem', 'boom', 'cashwin', 'draw')
+        of stilstaand ('s_cherry' ... 's_seven', 'mine')."""
+        value = self.anim.get(key, "")
+        if value == "@cash":
+            return self.cash_emoji
+        return self.a(value[1:]) if value.startswith("@") else value
 
     async def cog_load(self):
         await self.bot.db.conn.executescript(SCHEMA)
@@ -530,27 +699,44 @@ class Games(commands.Cog):
         except Exception:
             pass
         await self.bot.db.conn.commit()
-        if not config.CASH_EMOJI:
-            self._emoji_task = asyncio.create_task(self.setup_emoji())
-        if Image is not None:  # alle 37 wielen alvast tekenen, zodat ook de eerste spin direct is
-            self._warm_task = asyncio.create_task(asyncio.to_thread(lambda: [_wheel(n) for n in WHEEL]))
+        self._emoji_task = asyncio.create_task(self.setup_emoji())
+        if Image is not None:  # alle wielen (en draai-GIFs) alvast tekenen, zodat ook de eerste spin direct is
+            self._warm_task = asyncio.create_task(asyncio.to_thread(self.warm_up))
+
+    @staticmethod
+    def warm_up():
+        for n in WHEEL:
+            _wheel(n)
+        if config.GAME_ANIMATIONS:
+            for n in WHEEL:
+                render_spin(n)
 
     async def setup_emoji(self):
-        """Zoekt of maakt de app-emoji 'sensa_cash' (de stapel biljetten), zodat hij in elke server werkt."""
-        if Image is None:
-            return
+        """Zoekt of maakt de app-emoji: 'sensa_cash' (de stapel biljetten) en de geanimeerde emoji.
+        App-emoji werken in elke server. Lukt het niet, dan blijven de gewone emoji staan."""
         try:
             await self.bot.wait_until_ready()
-            for emoji in await self.bot.fetch_application_emojis():
-                if emoji.name == EMOJI_NAME:
-                    self.cash_emoji = str(emoji)
-                    return
-            with open(EMOJI_PATH, "rb") as f:
-                emoji = await self.bot.create_application_emoji(name=EMOJI_NAME, image=f.read())
-            self.cash_emoji = str(emoji)
-            log.info("App-emoji %s aangemaakt", emoji)
-        except Exception as e:  # zonder emoji werkt alles nog, dan met 💸
-            log.warning("Kon de cash-emoji niet instellen: %s", e)
+            existing = {e.name: e for e in await self.bot.fetch_application_emojis()}
+        except Exception as e:
+            return log.warning("Kon de app-emoji niet ophalen: %s", e)
+
+        async def ensure(name: str, path: str) -> str | None:
+            if name in existing:
+                return str(existing[name])
+            try:
+                with open(path, "rb") as f:
+                    emoji = await self.bot.create_application_emoji(name=name, image=f.read())
+                log.info("App-emoji %s aangemaakt", emoji)
+                return str(emoji)
+            except Exception as e:  # zonder emoji werkt alles nog
+                log.warning("Kon de emoji %s niet instellen: %s", name, e)
+                return None
+
+        if not config.CASH_EMOJI:
+            self.cash_emoji = await ensure(EMOJI_NAME, EMOJI_PATH) or self.cash_emoji
+        wanted = STATIC_EMOJI | (ANIM_EMOJI if config.GAME_ANIMATIONS else {})
+        for key, (name, file, _) in wanted.items():
+            self.anim[key] = await ensure(name, os.path.join(EMOJI_DIR, file)) or self.anim[key]
 
     def cash_partial(self):
         return discord.PartialEmoji.from_str(self.cash_emoji)
@@ -560,11 +746,12 @@ class Games(commands.Cog):
             raise commands.NoPrivateMessage()
         return True
 
-    def line(self, text: str) -> str:
-        return f"{self.cash_emoji} | {text}"
+    def line(self, text: str, win: bool = False) -> str:
+        """Een cash-regel. Met win=True begint hij met het glinsterende cash-icoon."""
+        return f"{self.a('cashwin') if win else self.cash_emoji} | {text}"
 
-    async def say(self, ctx, text: str):
-        await ctx.send(self.line(text), allowed_mentions=discord.AllowedMentions.none())
+    async def say(self, ctx, text: str, win: bool = False):
+        await ctx.send(self.line(text, win), allowed_mentions=discord.AllowedMentions.none())
 
     # ---- saldo ----
     async def get_balance(self, guild_id: int, user_id: int) -> int:
@@ -616,7 +803,7 @@ class Games(commands.Cog):
         )
         await self.add_balance(ctx.guild.id, ctx.author.id, DAILY_AMOUNT)
         days = "day" if streak == 1 else "days"
-        await self.say(ctx, f"**{name}**, you claimed **{fmt(DAILY_AMOUNT)}** cash! Streak: **{streak} {days}**")
+        await self.say(ctx, f"**{name}**, you claimed **{fmt(DAILY_AMOUNT)}** cash! Streak: **{streak} {days}**", win=True)
 
     @commands.command(name="give", aliases=["pay", "send"])
     async def give(self, ctx, member: discord.Member, amount: str):
@@ -683,21 +870,25 @@ class Games(commands.Cog):
         del history[8:]
 
         name = ctx.author.display_name
-        text = self.line(
-            f"**{name}** bets **{fmt(amount)}** on **{label}**. "
-            + (f"You win **{fmt(payout)}** cash!" if won else "You lose your bet.")
-        )
+        bets = f"**{name}** bets **{fmt(amount)}** on **{label}**. "
+        text = self.line(bets + (f"You win **{fmt(payout)}** cash!" if won else "You lose your bet."), win=won)
         if Image is None:
             await (interaction.response.send_message(text) if interaction else ctx.send(text))
         else:
-            buf = await asyncio.to_thread(render_roulette, win, name, label, mult, amount, payout - amount, balance, history)
-            file = discord.File(buf, "roulette.png")
-            view = RouletteView(self, ctx, amount, choice, won, text)
-            if interaction:
-                await interaction.response.edit_message(view=view, attachments=[file])
-                view.message = interaction.message
-            else:
-                view.message = await ctx.send(view=view, file=file)
+            stage = Stage(ctx, interaction)
+            result = asyncio.create_task(
+                asyncio.to_thread(render_roulette, win, name, label, mult, amount, payout - amount, balance, history)
+            )
+            if config.GAME_ANIMATIONS:
+                # stap 1: de GIF waarin het wiel uitdraait op het winnende nummer
+                gif = await asyncio.to_thread(render_spin, win)
+                await stage.show(
+                    TextView(self.line(bets + "The wheel spins..."), C_LIME, "attachment://spin.gif"),
+                    discord.File(io.BytesIO(gif), "spin.gif"),
+                )
+                await stage.wait(SPIN_SECONDS)
+            # stap 2: de uitslag met alle bedragen
+            await stage.show(RouletteView(self, ctx, amount, choice, won, text), discord.File(await result, "roulette.png"))
         # Opslaan na het antwoord, zodat de speler niet wacht
         await self.bot.db.execute(
             "INSERT INTO roulette_history (guild_id, number, created_at) VALUES (?, ?, ?)", ctx.guild.id, win, now()
@@ -741,7 +932,7 @@ class Games(commands.Cog):
                 ctx.guild.id, ctx.author.id, spot, now(),
             )
             await self.add_balance(ctx.guild.id, ctx.author.id, CLAIM_AMOUNT)
-        await self.say(ctx, f"**{name}**, you claimed **{fmt(CLAIM_AMOUNT)}** cash! Spot **{spot}/{CLAIM_SPOTS}**")
+        await self.say(ctx, f"**{name}**, you claimed **{fmt(CLAIM_AMOUNT)}** cash! Spot **{spot}/{CLAIM_SPOTS}**", win=True)
 
     # ---- coinflip ----
     async def flip(self, ctx, amount: int, side: str, interaction: discord.Interaction | None = None):
@@ -752,17 +943,17 @@ class Games(commands.Cog):
         if won:
             await self.add_balance(ctx.guild.id, ctx.author.id, amount * 2)
         name = ctx.author.display_name
+        head = self.line(f"**{name}** spent **{fmt(amount)}** and chose **{side}**")
         result = (
-            f"The coin landed on **{landed}** and you won {self.cash_emoji} **{fmt(amount * 2)}**!"
+            f"The coin landed on **{landed}** and you won {self.a('cashwin')} **{fmt(amount * 2)}**!"
             if won else f"The coin landed on **{landed}** and you lost it all... :c"
         )
-        text = f"{self.line(f'**{name}** spent **{fmt(amount)}** and chose **{side}**')}\n🪙 {result}"
-        view = CoinflipView(self, ctx, amount, side, won, text)
-        if interaction:
-            await interaction.response.edit_message(view=view)
-            view.message = interaction.message
-        else:
-            view.message = await ctx.send(view=view, allowed_mentions=discord.AllowedMentions.none())
+        stage = Stage(ctx, interaction)
+        if config.GAME_ANIMATIONS:
+            # stap 1: de draaiende munt; stap 2 (even later): de uitslag
+            await stage.show(TextView(f"{head}\n{self.a('coin')} The coin spins..."))
+            await stage.wait(COIN_SECONDS)
+        await stage.show(CoinflipView(self, ctx, amount, side, won, f"{head}\n🪙 {result}"))
 
     @commands.command(name="cf", aliases=["coinflip", "flip"])
     @commands.cooldown(1, 1, commands.BucketType.user)

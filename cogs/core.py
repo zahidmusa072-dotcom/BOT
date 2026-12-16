@@ -20,7 +20,18 @@ CATEGORY_NAMES = {
     "Whisper": "🎙️ Whisper",
     "AIChat": "🧠 AI chat",
     "Games": "🎰 Spellen",
+    "Casino": "🎲 Casino",
     "Setup": "🧰 Setup",
+    "Blacklist": "⛔ Blacklist",
+    "Restrictions": "🚧 Restricties",
+    "Info": "ℹ️ Info",
+    "ModPlus": "🔨 Moderatie extra",
+    "Greet": "👋 Welkom & automatisch",
+    "Fun": "🎱 Fun",
+    "Community": "🎭 Social",
+    "Levels": "⭐ Levels",
+    "ServerTools": "🧩 Reaction roles, starboard & meer",
+    "LastFM": "🎵 Last.fm",
 }
 
 

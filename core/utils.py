@@ -116,6 +116,18 @@ def has_dangerous_perms(perms: discord.Permissions) -> bool:
     return any(getattr(perms, p) for p in DANGEROUS_PERMS)
 
 
+class Blacklisted(commands.CheckFailure):
+    """Iemand op de blacklist probeert een command: de bot negeert het zonder melding."""
+
+
+class UserError(commands.CommandError):
+    """Een fout met een nette uitleg voor de gebruiker (bv. "Last.fm staat niet aan")."""
+
+
+class Restricted(commands.CheckFailure):
+    """Een lid mag dit command hier niet gebruiken (restricties). Met een tekst krijgt hij een korte hint."""
+
+
 def game_prefix(bot, content: str) -> str | None:
     """'wcf all', 'Wcf all' of 'w cf all': de game-prefix werkt alleen voor spel-commands,
     zodat gewone berichten die met een w beginnen nooit per ongeluk een command starten."""
@@ -125,6 +137,6 @@ def game_prefix(bot, content: str) -> str | None:
         rest = content[len(p):].lstrip()
         name = rest.split(maxsplit=1)[0].lower() if rest else ""
         cmd = bot.all_commands.get(name)
-        if cmd and cmd.cog_name == "Games":
+        if cmd and cmd.cog_name in ("Games", "Casino"):
             return content[: len(content) - len(rest)]  # inclusief eventuele spatie
     return None

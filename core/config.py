@@ -17,6 +17,8 @@ OWNER_IDS = {int(x) for x in os.getenv("OWNER_IDS", "").replace(" ", "").split("
 DEFAULT_PREFIX = os.getenv("DEFAULT_PREFIX", ".")
 # Extra prefix(en) alleen voor spellen, bv. "wcf all" of "w cf all". Hoofdletters maken niet uit.
 GAME_PREFIXES = [p.strip() for p in os.getenv("GAME_PREFIX", "w").split(",") if p.strip()]
+# Animaties in de spellen (draaiende munt, rollende slots, uitdraaiend roulettewiel). Uit = direct de uitslag.
+GAME_ANIMATIONS = _bool("GAME_ANIMATIONS", True)
 
 DASHBOARD_ENABLED = _bool("DASHBOARD_ENABLED", True)
 DASHBOARD_HOST = os.getenv("DASHBOARD_HOST", "0.0.0.0")
@@ -27,6 +29,8 @@ CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "")
 DASHBOARD_SECRET = os.getenv("DASHBOARD_SECRET", "change-me")
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+# Gratis key van last.fm/api voor de .fm commands
+LASTFM_API_KEY = os.getenv("LASTFM_API_KEY", "")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 AI_MODEL = os.getenv("AI_MODEL", "claude-opus-5-5")
 WHISPER_LOCAL_MODEL = os.getenv("WHISPER_LOCAL_MODEL", "base")

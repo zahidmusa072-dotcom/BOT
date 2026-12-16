@@ -98,7 +98,35 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "chance": 3,  # % kans dat hij uit zichzelf meepraat in die kanalen
         "persona": "",
         "style_notes": "",
+        "street": True,  # praat straattaal (zie STREET in cogs/ai.py)
+        "words": {},  # eigen straattaal-woorden van de server: {"woord": "betekenis en wanneer je het zegt"}
     },
+    # Leden die de bot hier niet mogen gebruiken (commands, spellen, AI, whisper)
+    "blacklist": [],
+    # Restricties voor gewone leden (admins zijn vrij). Regels gelden alleen als "enabled" aan staat.
+    "restrictions": {
+        "enabled": False,
+        "disabled": {},  # {"command": [kanaal ids]}; lege lijst = overal uit
+        "roles": {},  # {"command": [rol ids]}: alleen deze rollen mogen het command gebruiken
+        "channels": [],  # als hier kanalen staan: leden mogen alleen dáár commands gebruiken
+        "ignored": [],  # kanalen waar de bot leden helemaal negeert (ook de AI)
+    },
+    "autoroles": [],  # rollen die nieuwe leden meteen krijgen
+    "greet": {  # berichten bij joinen, weggaan en boosten: {"channel": id, "message": tekst}
+        "welcome": {"channel": None, "message": ""},
+        "goodbye": {"channel": None, "message": ""},
+        "boost": {"channel": None, "message": ""},
+    },
+    "autoresponders": {},  # {"trigger": "antwoord"}; een trigger die met * begint matcht ook midden in een bericht
+    "forcenick": {},  # {"user id": "naam"}: afgedwongen nicknames
+    "hardbans": [],  # user ids die verbannen blijven, ook als iemand ze unbant
+    "imute_role": None,
+    "rmute_role": None,
+    "levels": {"enabled": False, "channel": None, "announce": True, "roles": {}},  # roles: {"level": rol id}
+    "reaction_roles": {},  # {"bericht id": {"emoji": rol id}}
+    "starboard": {"channel": None, "threshold": 3, "emoji": "⭐"},
+    "sticky": {},  # {"kanaal id": {"text": tekst, "last": bericht id}}
+    "counters": {},  # {"kanaal id": "members" | "humans" | "bots" | "boosts"}
 }
 
 SCHEMA = """
@@ -138,6 +166,37 @@ CREATE TABLE IF NOT EXISTS staff_history (
 CREATE TABLE IF NOT EXISTS vm_channels (
     channel_id INTEGER PRIMARY KEY,
     guild_id INTEGER, owner_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS tempbans (
+    guild_id INTEGER, user_id INTEGER, until INTEGER,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS cases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER, user_id INTEGER, mod_id INTEGER,
+    action TEXT, reason TEXT, created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS afk (
+    guild_id INTEGER, user_id INTEGER, message TEXT, since INTEGER,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS community (
+    guild_id INTEGER, user_id INTEGER,
+    cookies INTEGER DEFAULT 0, last_cookie INTEGER DEFAULT 0,
+    luck INTEGER DEFAULT 0, last_pray INTEGER DEFAULT 0,
+    partner INTEGER DEFAULT 0, married_at INTEGER DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS levels (
+    guild_id INTEGER, user_id INTEGER,
+    xp INTEGER DEFAULT 0, level INTEGER DEFAULT 0, last_xp INTEGER DEFAULT 0, messages INTEGER DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS starboard_posts (
+    message_id INTEGER PRIMARY KEY, guild_id INTEGER, star_message_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS lastfm (
+    user_id INTEGER PRIMARY KEY, username TEXT
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
