@@ -10,12 +10,14 @@ from . import config
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "prefix": config.DEFAULT_PREFIX,
+    "prefixes": [],  # extra prefixes naast de hoofdprefix
     "modlog_channel": None,
     "jail_role": None,
     "jail_channel": None,
     "mute_role": None,
     # Kanalen van .setup logs
     "logs": {"message": None, "member": None},
+    "mod_confirm": True,  # ban/kick/softban/purge eerst laten bevestigen (10 sec)
     "verify": {
         "enabled": False,
         "channel": None,
@@ -95,7 +97,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ai": {
         "enabled": True,
         "channels": [],  # kanalen waar de bot vrij meepraat
-        "chance": 3,  # % kans dat hij uit zichzelf meepraat in die kanalen
+        "chance": 1,  # % kans dat hij uit zichzelf meepraat in die kanalen
         "persona": "",
         "style_notes": "",
         "street": True,  # praat straattaal (zie STREET in cogs/ai.py)
@@ -230,7 +232,9 @@ class Database:
         self._cache: dict[int, dict] = {}
 
     async def connect(self):
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        folder = os.path.dirname(self.path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
         self.conn = await aiosqlite.connect(self.path)
         self.conn.row_factory = aiosqlite.Row
         await self.conn.executescript(SCHEMA)
@@ -257,7 +261,8 @@ class Database:
 
     async def close(self):
         if self.conn:
-            await self.conn.close()
+            conn, self.conn = self.conn, None
+            await conn.close()
 
     # ---------- generic helpers ----------
     async def execute(self, sql: str, *args):

@@ -34,13 +34,16 @@ LASTFM_API_KEY = os.getenv("LASTFM_API_KEY", "")
 # Gratis key van developers.giphy.com voor het .gif command
 GIPHY_API_KEY = os.getenv("GIPHY_API_KEY", "")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-AI_MODEL = os.getenv("AI_MODEL", "claude-opus-5-5")
+AI_MODEL = os.getenv("AI_MODEL", "claude-opus-5-5")  # goedkoper: claude-sonnet-5-5 of claude-haiku-5-5
+AI_MAX_PER_HOUR = int(os.getenv("AI_MAX_PER_HOUR", "60"))  # max AI-antwoorden per server per uur (bespaart tokens)
 WHISPER_LOCAL_MODEL = os.getenv("WHISPER_LOCAL_MODEL", "base")
 YTDLP_COOKIES = os.getenv("YTDLP_COOKIES", "")
 # Icoon voor cash (de stapel biljetten). Leeg = de bot maakt zelf de app-emoji "sensa_cash".
 CASH_EMOJI = os.getenv("CASH_EMOJI", "").strip()
 
 DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "bot.db"))
+
+MODERN_UI = _bool("MODERN_UI", False)  # true = elk embed-bericht wordt een Components V2-kaart (core/ui.py)
 
 COLOR = 0x2B2D31
 COLOR_OK = 0x57F287

@@ -33,6 +33,16 @@ Alles-in-één bot met prefix `.` en een eigen web dashboard.
 
 ---
 
+## Snelste manier: op je eigen Windows pc
+
+1. Installeer Python via <https://www.python.org/downloads/>. Vink onderaan **"Add python.exe to PATH"** aan.
+2. Download deze bot als ZIP en pak hem uit (rechtermuisknop → **Alles uitpakken**).
+3. Dubbelklik op **`start.bat`**.
+4. De eerste keer installeert hij alles en vraagt hij je bot token en je Discord user ID. Plak ze (rechtermuisknop = plakken) en druk op Enter. Ze worden opgeslagen in `sensa/.env`.
+5. Laat het zwarte venster open: zolang dat openstaat, is Sensa online.
+
+Verkeerde token ingevuld? Verwijder het bestand `sensa/.env` en start `start.bat` opnieuw.
+
 ## 1. Bot aanmaken: token + OAuth (5 minuten)
 
 Een token kan niemand anders voor je maken: die hoort bij **jouw** Discord-account. Zo haal je hem op:
@@ -102,7 +112,15 @@ docker run -d --name mijnbot --env-file .env -p 8080:8080 -v $(pwd)/data:/app/da
 
 ## 3. Optioneel
 
-- **AI chat**: maak een API key aan op <https://console.anthropic.com> en zet hem als `ANTHROPIC_API_KEY`. Standaardmodel: `claude-opus-5-5` (wijzig met `AI_MODEL`). Server-side refusal fallback staat aan voor modellen die dat ondersteunen. Een AI-antwoord kost geld per bericht, dus houd de meepraat-kans laag.
+- **AI chat**: maak een API key aan op <https://console.anthropic.com> en zet hem als `ANTHROPIC_API_KEY`. Standaardmodel: `claude-opus-5-5`; goedkoper is `AI_MODEL=claude-sonnet-5-5` of `claude-haiku-5-5`. Zuinig ingesteld: alleen de laatste 12 chatberichten als context en max `AI_MAX_PER_HOUR` (standaard 60) antwoorden per server per uur. Server-side refusal fallback staat aan voor modellen die dat ondersteunen.
+
+## Overige instellingen
+
+- **Prefixes:** naast de hoofdprefix (`.`) kun je extra prefixes toevoegen met `.prefix add !` (max 5). Commands zijn niet hoofdlettergevoelig en `. help` (met spatie) werkt ook.
+- **Bevestiging:** `.ban`, `.kick`, `.softban` en `.purge` vragen 10 seconden om bevestiging. Uitzetten met `.modconfirm off`.
+- **Rol limieten** gelden ook als iemand de bot gebruikt om te bannen, kicken, timeouten of een rol te geven.
+- **Verify:** een captcha of rekensom moet binnen 10 seconden worden beantwoord. De laatste 10 seconden van een giveaway tellen live af.
+- **Kaart-ontwerp (experimenteel):** met `MODERN_UI=true` in de `.env` wordt elk embed-bericht een Components V2-kaart. Standaard staat het uit.
 - **Whisper**: zet `OPENAI_API_KEY` (Whisper API), of draai lokaal met `pip install faster-whisper`.
 - **Instagram reposts**: Instagram vraagt soms om in te loggen. Exporteer dan je cookies als `cookies.txt` en zet het pad in `YTDLP_COOKIES`.
 

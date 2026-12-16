@@ -1,10 +1,14 @@
 import json
+import time
 from datetime import timedelta
 
 import discord
 from discord.ext import commands, tasks
 
-from core.utils import embed, err, fmt_duration, hierarchy_check, now, ok, parse_duration
+from core.confirm import confirm
+from core.utils import can_act_on, embed, err, fmt_duration, hierarchy_check, now, ok, parse_duration
+
+
 
 
 class Moderation(commands.Cog):
@@ -19,6 +23,30 @@ class Moderation(commands.Cog):
     def cog_unload(self):
         self.unmuter.cancel()
 
+    # commands die via de bot een actie doen die onder de rol limieten valt
+    LIMITED = {"ban": "ban", "softban": "ban", "kick": "kick", "timeout": "timeout", "role": "role_give",
+               "mute": "timeout"}
+
+    async def cog_check(self, ctx):
+        """Rol limieten gelden ook als iemand de bot gebruikt (anders ziet de audit log alleen de bot)."""
+        return await self.check_limit(ctx, self.LIMITED.get(ctx.command.qualified_name)
+                                      or self.LIMITED.get(ctx.command.root_parent.name if ctx.command.root_parent else ""))
+
+    async def check_limit(self, ctx, key: str | None) -> bool:
+        if not key or not ctx.guild or ctx.author.id == ctx.guild.owner_id:
+            return True
+        an = self.bot.get_cog("AntiNuke")
+        if not an:
+            return True
+        data = await self.bot.db.get(ctx.guild.id)
+        if ctx.author.id in data["antinuke"]["whitelist"]:
+            return True
+        an.history[(ctx.guild.id, ctx.author.id, key)].append(time.time())
+        reason = an.role_limit_violation(ctx.author, key, data)
+        if reason:
+            raise commands.CheckFailure(f"Niet toegestaan: {reason}.")
+        return True
+
     async def modlog(self, guild: discord.Guild, action: str, target, moderator, reason: str = None, extra: str = None):
         if hasattr(target, "id"):
             await self.bot.db.execute(
@@ -32,14 +60,41 @@ class Moderation(commands.Cog):
         e = embed(title=f"🔨 {action}")
         e.add_field(name="Gebruiker", value=f"{target} (`{target.id}`)" if hasattr(target, "id") else str(target))
         e.add_field(name="Moderator", value=f"{moderator} (`{moderator.id}`)")
-        e.add_field(name="Reden", value=reason or "Geen reden opgegeven", inline=False)
+        e.add_field(name="Reden", value=(reason or "Geen reden opgegeven")[:1024], inline=False)
         if extra:
-            e.add_field(name="Info", value=extra, inline=False)
+            e.add_field(name="Info", value=extra[:1024], inline=False)
         e.timestamp = discord.utils.utcnow()
         try:
             await channel.send(embed=e)
         except discord.HTTPException:
             pass
+
+    async def ask(self, ctx, text: str, *, delete: bool = False) -> bool:
+        """Bevestiging (10 sec) voor zware acties, tenzij uitgezet met ,modconfirm off."""
+        if not (await self.bot.db.get(ctx.guild.id)).get("mod_confirm", True):
+            return True
+        return await confirm(ctx, text, 10, delete=delete)
+
+    @staticmethod
+    def _reason(reason: str | None) -> str:
+        return f"\nReden: {reason[:300]}" if reason else ""
+
+    @commands.command(aliases=["modconfirmation"])
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def modconfirm(self, ctx, state: str = None):
+        """Bevestiging voor ban/softban/kick/purge aan of uit: ,modconfirm on|off"""
+        if state is None:
+            cur = (await self.bot.db.get(ctx.guild.id)).get("mod_confirm", True)
+            return await ctx.send(embed=embed(
+                f"Bevestiging voor ban/softban/kick/purge staat **{'aan' if cur else 'uit'}**.\n"
+                f"Wijzig met `{ctx.clean_prefix}modconfirm on|off`."
+            ))
+        value = {"on": True, "aan": True, "off": False, "uit": False}.get(state.lower())
+        if value is None:
+            return await ctx.send(embed=err(f"Gebruik `{ctx.clean_prefix}modconfirm on` of `{ctx.clean_prefix}modconfirm off`."))
+        await self.bot.db.update(ctx.guild.id, mod_confirm=value)
+        await ctx.send(embed=ok(f"Bevestiging voor moderatie-acties staat nu **{'aan' if value else 'uit'}**."))
 
     async def dm(self, user: discord.abc.User, guild: discord.Guild, action: str, reason: str | None):
         try:
@@ -56,6 +111,8 @@ class Moderation(commands.Cog):
         """Ban een gebruiker (ook als die niet in de server is)."""
         member = ctx.guild.get_member(user.id)
         if member and not await hierarchy_check(ctx, member):
+            return
+        if not await self.ask(ctx, f"Weet je zeker dat je **{user}** (`{user.id}`) wilt **verbannen**?{self._reason(reason)}"):
             return
         await self.dm(user, ctx.guild, "verbannen", reason)
         await ctx.guild.ban(user, reason=f"{ctx.author}: {reason or 'geen reden'}", delete_message_seconds=0)
@@ -83,6 +140,8 @@ class Moderation(commands.Cog):
         """Ban + direct unban om berichten te verwijderen."""
         if not await hierarchy_check(ctx, member):
             return
+        if not await self.ask(ctx, f"Weet je zeker dat je **{member}** wilt **softbannen**? Hun berichten van de afgelopen 7 dagen worden verwijderd.{self._reason(reason)}"):
+            return
         await ctx.guild.ban(member, reason=f"softban door {ctx.author}", delete_message_seconds=7 * 86400)
         await ctx.guild.unban(member, reason="softban")
         await ctx.send(embed=ok(f"**{member}** is gesoftbanned."))
@@ -96,13 +155,15 @@ class Moderation(commands.Cog):
         """Kick een lid."""
         if not await hierarchy_check(ctx, member):
             return
+        if not await self.ask(ctx, f"Weet je zeker dat je **{member}** wilt **kicken**?{self._reason(reason)}"):
+            return
         await self.dm(member, ctx.guild, "gekickt", reason)
         await member.kick(reason=f"{ctx.author}: {reason or 'geen reden'}")
         await ctx.send(embed=ok(f"**{member}** is gekickt."))
         await self.modlog(ctx.guild, "Kick", member, ctx.author, reason)
 
     # ---------------- timeout ----------------
-    @commands.command(aliases=["to"])
+    @commands.command(aliases=["to", "tm"])
     @commands.guild_only()
     @commands.has_permissions(moderate_members=True)
     @commands.bot_has_permissions(moderate_members=True)
@@ -112,6 +173,8 @@ class Moderation(commands.Cog):
         if seconds is None:
             reason = f"{duration} {reason or ''}".strip()
             seconds = 600
+        if seconds <= 0:
+            return await ctx.send(embed=err("De duur moet langer dan 0 seconden zijn."))
         if seconds > 28 * 86400:
             return await ctx.send(embed=err("Maximaal 28 dagen."))
         if not await hierarchy_check(ctx, member):
@@ -120,11 +183,14 @@ class Moderation(commands.Cog):
         await ctx.send(embed=ok(f"**{member}** heeft een timeout van **{fmt_duration(seconds)}**."))
         await self.modlog(ctx.guild, "Timeout", member, ctx.author, reason, f"Duur: {fmt_duration(seconds)}")
 
-    @commands.command(aliases=["uto"])
+    @commands.command(aliases=["uto", "untm"])
     @commands.guild_only()
     @commands.has_permissions(moderate_members=True)
+    @commands.bot_has_permissions(moderate_members=True)
     async def untimeout(self, ctx, member: discord.Member, *, reason: str = None):
         """Haal een timeout weg."""
+        if not await hierarchy_check(ctx, member):
+            return
         await member.timeout(None, reason=f"{ctx.author}: {reason or 'geen reden'}")
         await ctx.send(embed=ok(f"Timeout van **{member}** is verwijderd."))
         await self.modlog(ctx.guild, "Untimeout", member, ctx.author, reason)
@@ -205,6 +271,18 @@ class Moderation(commands.Cog):
             except discord.HTTPException:
                 pass
 
+    @commands.Cog.listener("on_member_join")
+    async def rejail_on_join(self, member: discord.Member):
+        """Jail ontwijken door te leaven werkt niet: de jail-rol komt terug."""
+        if not await self.bot.db.fetchone("SELECT 1 FROM jailed WHERE guild_id=? AND user_id=?", member.guild.id, member.id):
+            return
+        role = member.guild.get_role((await self.bot.db.get(member.guild.id))["jail_role"] or 0)
+        if role and role < member.guild.me.top_role:
+            try:
+                await member.add_roles(role, reason="Was nog gejaild")
+            except discord.HTTPException:
+                pass
+
     # ---------------- warnings ----------------
     @commands.command()
     @commands.guild_only()
@@ -234,8 +312,10 @@ class Moderation(commands.Cog):
         )
         if not rows:
             return await ctx.send(embed=embed(f"**{member}** heeft geen warnings."))
-        lines = [f"`#{r['id']}` <t:{r['created_at']}:d> door <@{r['mod_id']}> — {r['reason'] or 'geen reden'}" for r in rows]
-        await ctx.send(embed=embed("\n".join(lines), title=f"Warnings van {member}"))
+        lines = [
+            f"`#{r['id']}` <t:{r['created_at']}:d> door <@{r['mod_id']}> — {(r['reason'] or 'geen reden')[:200]}" for r in rows
+        ]
+        await ctx.send(embed=embed("\n".join(lines)[:4096], title=f"Warnings van {member}"))
 
     @commands.command()
     @commands.guild_only()
@@ -264,28 +344,43 @@ class Moderation(commands.Cog):
     async def purge(self, ctx, amount: int = 10, member: discord.Member = None):
         """Verwijder berichten. .purge 50 [@user]"""
         amount = max(1, min(amount, 1000))
-        await ctx.message.delete()
+        what = f"de laatste **{amount}** berichten van **{member}**" if member else f"de laatste **{amount}** berichten (behalve gepinde)"
         check = (lambda m: m.author.id == member.id) if member else (lambda m: not m.pinned)
-        deleted = await ctx.channel.purge(limit=amount, check=check)
-        await ctx.send(embed=ok(f"{len(deleted)} berichten verwijderd."), delete_after=4)
+        await self._purge(ctx, amount, check, what, "berichten")
+
+    async def _purge(self, ctx, amount: int, check, what: str, noun: str):
+        """Bevestig, verwijder prompt + command bericht en purge alleen berichten van vóór het command.
+
+        Zo telt de bevestigingsprompt (of iets dat tijdens het wachten gestuurd wordt) niet mee in het aantal.
+        """
+        if not await self.ask(ctx, f"Weet je zeker dat je {what} in {ctx.channel.mention} wilt verwijderen?", delete=True):
+            return
+        try:
+            await ctx.message.delete()
+        except discord.HTTPException:
+            pass
+        deleted = await ctx.channel.purge(limit=amount, check=check, before=ctx.message)
+        await ctx.send(embed=ok(f"{len(deleted)} {noun} verwijderd."), delete_after=4)
 
     @purge.command(name="bots")
     @commands.has_permissions(manage_messages=True)
     @commands.bot_has_permissions(manage_messages=True)
     async def purge_bots(self, ctx, amount: int = 50):
         """Verwijder berichten van bots."""
-        await ctx.message.delete()
-        deleted = await ctx.channel.purge(limit=min(amount, 1000), check=lambda m: m.author.bot)
-        await ctx.send(embed=ok(f"{len(deleted)} bot-berichten verwijderd."), delete_after=4)
+        amount = max(1, min(amount, 1000))
+        await self._purge(ctx, amount, lambda m: m.author.bot, f"bot-berichten uit de laatste **{amount}** berichten", "bot-berichten")
 
     @purge.command(name="contains")
     @commands.has_permissions(manage_messages=True)
     @commands.bot_has_permissions(manage_messages=True)
     async def purge_contains(self, ctx, amount: int, *, text: str):
         """Verwijder berichten die bepaalde tekst bevatten."""
-        await ctx.message.delete()
-        deleted = await ctx.channel.purge(limit=min(amount, 1000), check=lambda m: text.lower() in m.content.lower())
-        await ctx.send(embed=ok(f"{len(deleted)} berichten verwijderd."), delete_after=4)
+        amount = max(1, min(amount, 1000))
+        needle = text.lower()
+        await self._purge(
+            ctx, amount, lambda m: needle in m.content.lower(),
+            f"berichten met \"{discord.utils.escape_markdown(text[:100])}\" uit de laatste **{amount}** berichten", "berichten",
+        )
 
     # ---------------- channels ----------------
     @commands.command()
@@ -360,11 +455,15 @@ class Moderation(commands.Cog):
     @commands.bot_has_permissions(manage_roles=True)
     async def role(self, ctx, member: discord.Member, *, role: discord.Role):
         """Geef of verwijder een rol (toggle)."""
+        if role.is_default() or role.managed:
+            return await ctx.send(embed=err("Deze rol kan niet handmatig gegeven of verwijderd worden."))
         if role >= ctx.guild.me.top_role:
             return await ctx.send(embed=err("Die rol staat boven mijn hoogste rol."))
         if role >= ctx.author.top_role and ctx.author.id != ctx.guild.owner_id:
             return await ctx.send(embed=err("Die rol staat boven jouw hoogste rol."))
         if role in member.roles:
+            if member.id != ctx.author.id and not can_act_on(ctx.author, member):
+                return await ctx.send(embed=err("Je kunt geen rollen afnemen van iemand met een gelijke of hogere rol."))
             await member.remove_roles(role, reason=f"door {ctx.author}")
             await ctx.send(embed=ok(f"{role.mention} verwijderd van **{member}**."))
         else:
@@ -372,29 +471,6 @@ class Moderation(commands.Cog):
             await ctx.send(embed=ok(f"{role.mention} gegeven aan **{member}**."))
 
     # ---------------- jail ----------------
-    @commands.command()
-    @commands.guild_only()
-    @commands.has_permissions(administrator=True)
-    @commands.bot_has_permissions(manage_roles=True, manage_channels=True)
-    async def setupjail(self, ctx):
-        """Maak een jail rol + kanaal aan."""
-        role = await ctx.guild.create_role(name="jailed", reason="jail setup")
-        for ch in ctx.guild.channels:
-            try:
-                await ch.set_permissions(role, view_channel=False, reason="jail setup")
-            except discord.HTTPException:
-                pass
-        channel = await ctx.guild.create_text_channel(
-            "jail",
-            overwrites={
-                ctx.guild.default_role: discord.PermissionOverwrite(view_channel=False),
-                role: discord.PermissionOverwrite(view_channel=True, send_messages=True),
-                ctx.guild.me: discord.PermissionOverwrite(view_channel=True),
-            },
-        )
-        await self.bot.db.update(ctx.guild.id, jail_role=role.id, jail_channel=channel.id)
-        await ctx.send(embed=ok(f"Jail ingesteld: {role.mention} en {channel.mention}"))
-
     @commands.command()
     @commands.guild_only()
     @commands.has_permissions(moderate_members=True)
@@ -405,10 +481,12 @@ class Moderation(commands.Cog):
         role = ctx.guild.get_role(s["jail_role"] or 0)
         if not role:
             return await ctx.send(embed=err(f"Jail is niet ingesteld. Gebruik `{ctx.clean_prefix}setup jail`."))
+        if role in member.roles:
+            return await ctx.send(embed=err(f"**{member}** zit al in de jail."))
         if not await hierarchy_check(ctx, member):
             return
-        keep = [r for r in member.roles if r.is_default() or r.managed or r.is_premium_subscriber()]
-        removed = [r.id for r in member.roles if r not in keep]
+        keep = [r for r in member.roles if not r.is_default() and (r.managed or r.is_premium_subscriber())]
+        removed = [r.id for r in member.roles if not r.is_default() and r not in keep]
         await self.bot.db.execute(
             "INSERT OR REPLACE INTO jailed (guild_id, user_id, roles) VALUES (?,?,?)",
             ctx.guild.id, member.id, json.dumps(removed),
@@ -426,7 +504,7 @@ class Moderation(commands.Cog):
         row = await self.bot.db.fetchone("SELECT roles FROM jailed WHERE guild_id=? AND user_id=?", ctx.guild.id, member.id)
         s = await self.bot.db.get(ctx.guild.id)
         jail_role = ctx.guild.get_role(s["jail_role"] or 0)
-        roles = [r for r in member.roles if r != jail_role]
+        roles = [r for r in member.roles if r != jail_role and not r.is_default()]
         if row:
             for rid in json.loads(row["roles"]):
                 r = ctx.guild.get_role(rid)
