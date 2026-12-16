@@ -9,10 +9,15 @@ import random
 import discord
 from discord.ext import commands, tasks
 
-from cogs.games import C_GREEN, C_LIME, C_RED, HOUSE_EDGE, MAX_BET, fmt, parse_bet
+from cogs.games import C_GREEN, C_LIME, C_RED, HOUSE_EDGE, MAX_BET, Stage, TextView, fmt, parse_bet
+from core import config
 from core.utils import now
 
 C_GREY = 0x5A5D66
+REEL_SECONDS = 0.6  # tijd tussen het stoppen van twee slots-rollen
+DEAL_SECONDS = 0.7  # tijd per kaart die de dealer omdraait of pakt
+FLIP_SECONDS = 0.7  # zo lang draait de kaart bij high low
+DRAW_SECONDS = 2.5  # zo lang duurt de lottery-trekking
 
 # ---------------- slots ----------------
 # (symbool, gewicht, uitbetaling bij drie gelijke). Twee gelijke betaalt PAIR_PAY. Terugbetaling ~97%.
@@ -116,7 +121,7 @@ class SlotsView(CasinoView):
         box.add_item(discord.ui.TextDisplay(f"# {a}  {b}  {c}"))
         if mult >= 1:
             what = "Three of a kind" if a == b == c else "A pair"
-            result = f"{what}! **x{mult:g}** and you won {e} **{fmt(won)}**"
+            result = f"{what}! **x{mult:g}** and you won {self.games.a('cashwin')} **{fmt(won)}**"
         else:
             result = "No match... you lost it all :c"
         box.add_item(discord.ui.TextDisplay(result))
@@ -174,19 +179,31 @@ class BlackjackView(CasinoView):
     def payout(self) -> int:
         return {"blackjack": int(self.bet * 2.5), "win": self.bet * 2, "push": self.bet}.get(self.state, 0)
 
-    def build(self):
-        e = self.games.cash_emoji
-        done = self.state != "play"
+    def build(self, dealing: int | None = None):
+        """dealing=n: tussenstap van de animatie waarin de dealer zijn eerste n kaarten laat zien."""
+        e, win = self.games.cash_emoji, self.games.a("cashwin")
+        done = self.state != "play" and dealing is None
         color = {"play": C_LIME, "win": C_GREEN, "blackjack": C_GREEN, "push": C_GREY, "lose": C_RED}[self.state]
-        dealer_cards = " ".join(card_str(c) for c in self.dealer) if done else f"{card_str(self.dealer[0])} `??`"
-        dealer_val = hand_value(self.dealer) if done else "?"
+        if dealing is not None:
+            color = C_LIME
+            dealer_cards = " ".join(card_str(c) for c in self.dealer[:dealing])
+            dealer_val = hand_value(self.dealer[:dealing])
+        elif done:
+            dealer_cards = " ".join(card_str(c) for c in self.dealer)
+            dealer_val = hand_value(self.dealer)
+        else:  # de tweede kaart van de dealer ligt nog dicht (een draaiende kaart)
+            hidden = self.games.a("card") if config.GAME_ANIMATIONS else "`??`"
+            dealer_cards = f"{card_str(self.dealer[0])} {hidden}"
+            dealer_val = "?"
         result = {
             "play": "Hit for another card, stand to let the dealer play.",
-            "win": f"You win {e} **{fmt(self.payout)}**!",
-            "blackjack": f"Blackjack! You win {e} **{fmt(self.payout)}** (3:2)",
+            "win": f"You win {win} **{fmt(self.payout)}**!",
+            "blackjack": f"Blackjack! You win {win} **{fmt(self.payout)}** (3:2)",
             "push": f"Push. You get your {e} **{fmt(self.bet)}** back.",
             "lose": "Bust! You lost it all... :c" if hand_value(self.player) > 21 else "The dealer wins. You lost it all... :c",
         }[self.state]
+        if dealing is not None:
+            result = f"{self.games.a('card')} The dealer plays..."
         self.clear_items()
         box = discord.ui.Container(accent_colour=color)
         box.add_item(discord.ui.TextDisplay(
@@ -201,7 +218,7 @@ class BlackjackView(CasinoView):
         box.add_item(discord.ui.TextDisplay(result))
         if done:
             box.add_item(discord.ui.ActionRow(self.button("Play again", emoji="🃏", callback=self.again)))
-        else:
+        elif dealing is None:
             can_double = len(self.player) == 2 and self.bet * 2 <= MAX_BET
             box.add_item(discord.ui.ActionRow(
                 self.button("Hit", discord.ButtonStyle.primary, callback=self.hit),
@@ -212,12 +229,19 @@ class BlackjackView(CasinoView):
         self.add_item(box)
 
     async def finish(self, interaction):
-        """Eerst het bericht bijwerken, daarna uitbetalen."""
-        self.build()
-        await interaction.response.edit_message(view=self)
-        if self.payout:
-            await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
+        """De ronde is beslist: uitbetalen en de uitslag tonen. De dealer speelt zijn hand kaart voor kaart uit."""
         self.cog.active_bj.discard((self.ctx.guild.id, self.ctx.author.id))
+        if self.payout:  # eerst uitbetalen, dan pas de show
+            await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
+        stage = Stage(self.ctx, interaction)
+        bust = hand_value(self.player) > 21
+        if config.GAME_ANIMATIONS and not bust:
+            for shown in range(2, len(self.dealer) + 1):  # eerst de dichte kaart, dan elke kaart die hij pakt
+                self.build(dealing=shown)
+                await stage.show(self)
+                await stage.wait(DEAL_SECONDS)
+        self.build()
+        await stage.show(self)
         self.timeout = 60
 
     async def hit(self, interaction):
@@ -270,6 +294,7 @@ class HighLowView(CasinoView):
         self.streak = 0
         self.state = "play"  # play | lost | won
         self.last: tuple[int, str] | None = None
+        self.busy = False
         self.build()
 
     @staticmethod
@@ -292,6 +317,14 @@ class HighLowView(CasinoView):
     def payout(self) -> int:
         return int(self.bet * self.mult)
 
+    def build_flip(self, old_card, old_streak: int):
+        """Tussenstap van de animatie: de nieuwe kaart draait nog, de uitslag is nog niet te zien."""
+        e = self.games.cash_emoji
+        return TextView(
+            f"## High Low\n-# {self.ctx.author.display_name} · bet {e} {fmt(self.bet)} · streak {old_streak}\n"
+            f"-# previous card {self.name(old_card)}\n# {self.games.a('card')}\nFlipping..."
+        )
+
     def build(self):
         e = self.games.cash_emoji
         color = {"play": C_LIME, "lost": C_RED, "won": C_GREEN}[self.state]
@@ -313,27 +346,36 @@ class HighLowView(CasinoView):
             ))
             box.add_item(discord.ui.TextDisplay("-# Guess if the next card is higher or lower. A is low, K is high, equal loses."))
         else:
-            text = f"Paid out {e} **{fmt(self.payout)}** after {self.streak} right." if self.state == "won" else "Wrong guess. You lost it all... :c"
+            text = (
+                f"Paid out {self.games.a('cashwin')} **{fmt(self.payout)}** after {self.streak} right."
+                if self.state == "won" else "Wrong guess. You lost it all... :c"
+            )
             box.add_item(discord.ui.TextDisplay(text))
             box.add_item(discord.ui.ActionRow(self.button("Play again", emoji="🔁", callback=self.again)))
         self.add_item(box)
 
     async def guess(self, interaction, higher: bool):
-        if self.state != "play":
+        if self.state != "play" or self.busy:
             return await interaction.response.defer()
+        self.busy = True  # geen tweede gok terwijl de kaart nog draait
+        old_card, old_streak = self.card, self.streak
         new = self.draw_card()
         right = new[0] > self.card[0] if higher else new[0] < self.card[0]
         self.mult = self.next_mult(higher) if right else 0
         self.last, self.card = self.card, new
         if right:
             self.streak += 1
-            self.build()
-            return await interaction.response.edit_message(view=self)
-        self.state = "lost"
-        self.cog.active_hl.discard((self.ctx.guild.id, self.ctx.author.id))
+        else:
+            self.state = "lost"
+            self.cog.active_hl.discard((self.ctx.guild.id, self.ctx.author.id))
+            self.timeout = 60
+        stage = Stage(self.ctx, interaction)
+        if config.GAME_ANIMATIONS:
+            await stage.show(self.build_flip(old_card, old_streak))
+            await stage.wait(FLIP_SECONDS)
         self.build()
-        await interaction.response.edit_message(view=self)
-        self.timeout = 60
+        await stage.show(self)
+        self.busy = False
 
     async def higher(self, interaction):
         await self.guess(interaction, True)
@@ -342,7 +384,7 @@ class HighLowView(CasinoView):
         await self.guess(interaction, False)
 
     async def cash_out(self, interaction):
-        if self.state != "play" or self.streak == 0:
+        if self.state != "play" or self.streak == 0 or self.busy:
             return await interaction.response.defer()
         self.state = "won"
         self.build()
@@ -425,9 +467,18 @@ class Casino(commands.Cog):
             return
         reels = spin_reels()
         mult = slots_payout(reels)
-        await self.show(ctx, SlotsView(self, ctx, bet, reels, mult), interaction)
-        if mult:
+        if mult:  # eerst uitbetalen, dan pas de show: zo raakt niemand geld kwijt als er iets misgaat
             await self.games.add_balance(ctx.guild.id, ctx.author.id, int(bet * mult))
+        stage = Stage(ctx, interaction)
+        if config.GAME_ANIMATIONS:
+            # alle rollen draaien, daarna stoppen ze één voor één van links naar rechts
+            g, spin = self.games, self.games.a("reel")
+            head = f"## Slots\n-# {ctx.author.display_name} · bet {g.cash_emoji} {fmt(bet)}"
+            for stopped in range(3):
+                shown = reels[:stopped] + [spin] * (3 - stopped)
+                await stage.show(TextView(f"{head}\n# {'  '.join(shown)}\nSpinning..."))
+                await stage.wait(REEL_SECONDS)
+        await stage.show(SlotsView(self, ctx, bet, reels, mult))
 
     @commands.command(name="slots", aliases=["slot"])
     @commands.cooldown(1, 1, commands.BucketType.user)
@@ -563,15 +614,18 @@ class Casino(commands.Cog):
         await self.games.add_balance(guild_id, winner, pot)
         channel = self.bot.get_channel(channel_id)
         if channel:
-            e = self.games.cash_emoji
-            box = discord.ui.Container(accent_colour=C_GREEN)
-            box.add_item(discord.ui.TextDisplay(
-                f"## Lottery winner\n<@{winner}> won the pot of {e} **{fmt(pot)}**! ({total} tickets in the draw)"
-            ))
-            view = discord.ui.LayoutView(timeout=None)
-            view.add_item(box)
+            g = self.games
+            final = TextView(
+                f"## Lottery winner\n<@{winner}> won the pot of {g.a('cashwin')} **{fmt(pot)}**! ({total} tickets in the draw)",
+                C_GREEN,
+            )
             try:
-                await channel.send(view=view, allowed_mentions=discord.AllowedMentions(users=True))
+                if config.GAME_ANIMATIONS:  # eerst de draaiende ballen, dan de winnaar
+                    msg = await channel.send(view=TextView(f"## Lottery\n{g.a('draw')} Drawing the winner from **{total}** tickets..."))
+                    await asyncio.sleep(DRAW_SECONDS)
+                    await msg.edit(view=final, allowed_mentions=discord.AllowedMentions(users=True))
+                else:
+                    await channel.send(view=final, allowed_mentions=discord.AllowedMentions(users=True))
             except discord.HTTPException:
                 pass
 
