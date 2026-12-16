@@ -38,7 +38,7 @@ Basiskennis over de server en de bot:
 - Hoe de spellen werken:
   - coinflip (`{prefix}cf all` of `{prefix}cf 10k tails`): kop of munt, winst is 2x je inzet.
   - roulette (`{prefix}roulette 10k red`): Europees wiel met 37 vakjes. Kleur, even/oneven en laag/hoog betalen 2x, een dozijn 3x, één getal of groen (0) 36x.
-  - mines (`{prefix}mines 10k 3`): 16 vakjes met mijnen. Elk veilig vakje verhoogt je multiplier, met de knop Cash out pak je je winst, een mijn kost je inzet.
+  - mines (`{prefix}mines 10k 3`): 9 vakjes (3x3) met mijnen. Elk veilig vakje verhoogt je multiplier, met de knop Cash out pak je je winst, een mijn kost je inzet.
   - slots (`{prefix}slots 10k`): twee gelijke x1.25, drie gelijke van x4 (kers) tot x100 (zeven).
   - blackjack (`{prefix}bj 10k`): Hit, Stand of Double tegen de dealer. Winnen betaalt 2x je inzet, een blackjack (21 met je eerste twee kaarten) 2,5x, gelijkspel geeft je inzet terug. De dealer stopt op 17.
   - highlow (`{prefix}hl 10k`): raad of de volgende kaart hoger of lager is, elke goede gok verhoogt je multiplier, uitbetalen kan altijd.

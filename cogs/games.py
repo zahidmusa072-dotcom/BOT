@@ -36,7 +36,8 @@ CLAIM_AMOUNT = 1_000_000_000_000  # .claim: eenmalige beloning
 CLAIM_SPOTS = 10  # voor de eerste 10 mensen per server
 MAX_BET = 250_000  # "all" zet maximaal dit in, zoals bij .cf all
 HOUSE_EDGE = 0.97  # mines: 3% huisvoordeel
-MINES_TILES = 16
+MINES_TILES = 9  # 3x3
+MINES_SIDE = 3
 MINES_TIMEOUT = 180
 EMOJI_NAME = "sensa_cash"
 FALLBACK_EMOJI = "💵"
@@ -504,8 +505,8 @@ class MinesView(discord.ui.LayoutView):
             f"Bet {e} **{fmt(self.bet)}**   ·   Multiplier **x{mult:.2f}**   ·   Profit {e} **{sign}{fmt(abs(profit))}**"
         ))
         box.add_item(discord.ui.Separator())
-        for r in range(MINES_TILES // 4):
-            box.add_item(discord.ui.ActionRow(*[self.tile(r * 4 + c) for c in range(4)]))
+        for r in range(MINES_SIDE):
+            box.add_item(discord.ui.ActionRow(*[self.tile(r * MINES_SIDE + c) for c in range(MINES_SIDE)]))
         box.add_item(discord.ui.Separator())
 
         cash = discord.ui.Button(style=discord.ButtonStyle.success, emoji=self.cog.cash_partial())
@@ -995,7 +996,7 @@ class Games(commands.Cog):
 
     @commands.command(name="mines", aliases=["mine", "ms"])
     async def mines(self, ctx, amount: str, mines: int = 3):
-        """Speel mines op 16 vakjes. Voorbeeld: mines 10k 3
+        """Speel mines op 9 vakjes (3x3). Voorbeeld: mines 10k 3
 
         Open vakjes voor een hogere multiplier en cash op tijd uit.
         Raak je een mijn, dan ben je je inzet kwijt. Daarna kan het meteen opnieuw met Play again."""
