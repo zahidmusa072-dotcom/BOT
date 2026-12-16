@@ -9,6 +9,7 @@ import random
 import discord
 from discord.ext import commands, tasks
 
+from core.cards import render_blackjack, render_highlow
 from cogs.games import C_GREEN, C_LIME, C_RED, HOUSE_EDGE, MAX_BET, Stage, TextView, fmt, parse_bet
 from core import config
 from core.utils import now
@@ -99,13 +100,13 @@ class CasinoView(discord.ui.LayoutView):
             b.callback = callback
         return b
 
-    async def disable_all(self):
+    async def disable_all(self, file: discord.File | None = None):
         for item in self.walk_children():
             if isinstance(item, discord.ui.Button):
                 item.disabled = True
         if self.message:
             try:
-                await self.message.edit(view=self)
+                await self.message.edit(view=self, **({"attachments": [file]} if file else {}))
             except discord.HTTPException:
                 pass
 
@@ -181,6 +182,19 @@ class BlackjackView(CasinoView):
     def payout(self) -> int:
         return {"blackjack": int(self.bet * 2.5), "win": self.bet * 2, "push": self.bet}.get(self.state, 0)
 
+    def file(self, dealing: int | None = None) -> discord.File:
+        """De tafel met de kaarten. dealing=n: de dealer laat zijn eerste n kaarten zien."""
+        done = self.state != "play" and dealing is None
+        if dealing is not None:
+            dealer, dval = self.dealer[:dealing], hand_value(self.dealer[:dealing])
+        elif done:
+            dealer, dval = self.dealer, hand_value(self.dealer)
+        else:  # tweede kaart van de dealer ligt nog dicht
+            dealer, dval = [self.dealer[0], None], "?"
+        state = "play" if dealing is not None else self.state
+        img = render_blackjack(dealer, self.player, dval, str(hand_value(self.player)), self.ctx.author.display_name, state)
+        return discord.File(img, "blackjack.png")
+
     def build(self, dealing: int | None = None):
         """dealing=n: tussenstap van de animatie waarin de dealer zijn eerste n kaarten laat zien."""
         e, win = self.games.cash_emoji, self.games.a("cashwin")
@@ -188,14 +202,10 @@ class BlackjackView(CasinoView):
         color = {"play": C_LIME, "win": C_GREEN, "blackjack": C_GREEN, "push": C_GREY, "lose": C_RED}[self.state]
         if dealing is not None:
             color = C_LIME
-            dealer_cards = " ".join(card_str(c) for c in self.dealer[:dealing])
             dealer_val = hand_value(self.dealer[:dealing])
         elif done:
-            dealer_cards = " ".join(card_str(c) for c in self.dealer)
             dealer_val = hand_value(self.dealer)
-        else:  # de tweede kaart van de dealer ligt nog dicht (een draaiende kaart)
-            hidden = self.games.a("card") if config.GAME_ANIMATIONS else "`??`"
-            dealer_cards = f"{card_str(self.dealer[0])} {hidden}"
+        else:  # de tweede kaart van de dealer ligt nog dicht
             dealer_val = "?"
         result = {
             "play": "Hit for another card, stand to let the dealer play.",
@@ -211,10 +221,9 @@ class BlackjackView(CasinoView):
         box.add_item(discord.ui.TextDisplay(
             f"## Blackjack\n-# {self.ctx.author.display_name} · bet {e} {fmt(self.bet)}{' (doubled)' if self.doubled else ''}"
         ))
-        box.add_item(discord.ui.Separator())
+        box.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://blackjack.png")))
         box.add_item(discord.ui.TextDisplay(
-            f"**Dealer** · {dealer_val}\n{dealer_cards}\n\n"
-            f"**{self.ctx.author.display_name}** · {hand_value(self.player)}\n{' '.join(card_str(c) for c in self.player)}"
+            f"**Dealer** {dealer_val}   ·   **{self.ctx.author.display_name}** {hand_value(self.player)}"
         ))
         box.add_item(discord.ui.Separator())
         box.add_item(discord.ui.TextDisplay(result))
@@ -240,10 +249,10 @@ class BlackjackView(CasinoView):
         if config.GAME_ANIMATIONS and not bust:
             for shown in range(2, len(self.dealer) + 1):  # eerst de dichte kaart, dan elke kaart die hij pakt
                 self.build(dealing=shown)
-                await stage.show(self)
+                await stage.show(self, self.file(dealing=shown))
                 await stage.wait(DEAL_SECONDS)
         self.build()
-        await stage.show(self)
+        await stage.show(self, self.file())
         self.timeout = 60
 
     async def hit(self, interaction):
@@ -254,7 +263,7 @@ class BlackjackView(CasinoView):
             self.settle()
             return await self.finish(interaction)
         self.build()
-        await interaction.response.edit_message(view=self)
+        await interaction.response.edit_message(view=self, attachments=[self.file()])
 
     async def stand(self, interaction):
         if self.state != "play":
@@ -284,6 +293,7 @@ class BlackjackView(CasinoView):
             if self.payout:
                 await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
             self.cog.active_bj.discard((self.ctx.guild.id, self.ctx.author.id))
+            return await self.disable_all(self.file())
         await self.disable_all()
 
 
@@ -296,6 +306,7 @@ class HighLowView(CasinoView):
         self.streak = 0
         self.state = "play"  # play | lost | won
         self.last: tuple[int, str] | None = None
+        self.trail: list[tuple[int, str]] = []  # alle eerdere kaarten
         self.busy = False
         self.build()
 
@@ -319,12 +330,37 @@ class HighLowView(CasinoView):
     def payout(self) -> int:
         return int(self.bet * self.mult)
 
+    @staticmethod
+    def face(card: tuple[int, str]) -> tuple[str, str]:
+        return RANKS[card[0] - 1], card[1]
+
+    def options(self, card=None, mult=None):
+        """Per keuze: (naam, multiplier, kans, wat je dan hebt)."""
+        card, mult = card or self.card, self.mult if mult is None else mult
+        out = []
+        for higher in (True, False):
+            p = (13 - card[0]) / 13 if higher else (card[0] - 1) / 13
+            m = mult * HOUSE_EDGE / p if p else 0
+            out.append(("Higher" if higher else "Lower", m, p, int(self.bet * m)))
+        return out
+
+    def file(self, flipping: tuple | None = None) -> discord.File:
+        """flipping=(oude kaart, oude multiplier): de nieuwe kaart ligt nog dicht."""
+        if flipping:
+            old, mult = flipping
+            img = render_highlow([self.face(c) for c in self.trail], None, self.bet, mult,
+                                 self.options(old, mult), "play", fmt)
+        else:
+            img = render_highlow([self.face(c) for c in self.trail], self.face(self.card), self.bet,
+                                 self.mult if self.state != "lost" else 0, self.options(), self.state, fmt)
+        return discord.File(img, "highlow.png")
+
     def build_flip(self, old_card, old_streak: int):
         """Tussenstap van de animatie: de nieuwe kaart draait nog, de uitslag is nog niet te zien."""
         e = self.games.cash_emoji
         return TextView(
-            f"## High Low\n-# {self.ctx.author.display_name} · bet {e} {fmt(self.bet)} · streak {old_streak}\n"
-            f"-# previous card {self.name(old_card)}\n# {self.games.a('card')}\nFlipping..."
+            f"## High Low\n-# {self.ctx.author.display_name} · bet {e} {fmt(self.bet)} · streak {old_streak}",
+            image="attachment://highlow.png",
         )
 
     def build(self):
@@ -335,14 +371,20 @@ class HighLowView(CasinoView):
         box.add_item(discord.ui.TextDisplay(
             f"## High Low\n-# {self.ctx.author.display_name} · bet {e} {fmt(self.bet)} · streak {self.streak}"
         ))
-        cards = (f"-# previous card {self.name(self.last)}\n" if self.last else "") + f"# {self.name(self.card)}"
-        box.add_item(discord.ui.TextDisplay(cards))
-        box.add_item(discord.ui.TextDisplay(f"Multiplier **x{self.mult:.2f}** · Cash out {e} **{fmt(self.payout)}**"))
+        box.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://highlow.png")))
         if self.state == "play":
-            hi, lo = self.next_mult(True), self.next_mult(False)
+            (_, hi, hp, hpay), (_, lo, lp, lpay) = self.options()
+            per = []
+            if hi:
+                per.append(f"⬆️ Higher: {e} **{fmt(hpay)}** (x{hi:.2f}, {hp:.0%} kans)")
+            if lo:
+                per.append(f"⬇️ Lower: {e} **{fmt(lpay)}** (x{lo:.2f}, {lp:.0%} kans)")
+            box.add_item(discord.ui.TextDisplay(
+                f"Nu: x{self.mult:.2f} · Cash out {e} **{fmt(self.payout)}**\n" + "\n".join(per)
+            ))
             box.add_item(discord.ui.ActionRow(
-                self.button(f"Higher x{hi:.2f}" if hi else "Higher", discord.ButtonStyle.primary, "⬆️", disabled=not hi, callback=self.higher),
-                self.button(f"Lower x{lo:.2f}" if lo else "Lower", discord.ButtonStyle.primary, "⬇️", disabled=not lo, callback=self.lower),
+                self.button(f"Higher · {fmt(hpay)}" if hi else "Higher", discord.ButtonStyle.primary, "⬆️", disabled=not hi, callback=self.higher),
+                self.button(f"Lower · {fmt(lpay)}" if lo else "Lower", discord.ButtonStyle.primary, "⬇️", disabled=not lo, callback=self.lower),
                 self.button(f"Cash out {fmt(self.payout)}", discord.ButtonStyle.success, self.games.cash_partial(),
                             disabled=self.streak == 0, callback=self.cash_out),
             ))
@@ -360,11 +402,12 @@ class HighLowView(CasinoView):
         if self.state != "play" or self.busy:
             return await interaction.response.defer()
         self.busy = True  # geen tweede gok terwijl de kaart nog draait
-        old_card, old_streak = self.card, self.streak
+        old_card, old_streak, old_mult = self.card, self.streak, self.mult
         new = self.draw_card()
         right = new[0] > self.card[0] if higher else new[0] < self.card[0]
         self.mult = self.next_mult(higher) if right else 0
         self.last, self.card = self.card, new
+        self.trail.append(old_card)
         if right:
             self.streak += 1
         else:
@@ -373,10 +416,10 @@ class HighLowView(CasinoView):
             self.timeout = 60
         stage = Stage(self.ctx, interaction)
         if config.GAME_ANIMATIONS:
-            await stage.show(self.build_flip(old_card, old_streak))
+            await stage.show(self.build_flip(old_card, old_streak), self.file(flipping=(old_card, old_mult)))
             await stage.wait(FLIP_SECONDS)
         self.build()
-        await stage.show(self)
+        await stage.show(self, self.file())
         self.busy = False
 
     async def higher(self, interaction):
@@ -390,7 +433,7 @@ class HighLowView(CasinoView):
             return await interaction.response.defer()
         self.state = "won"
         self.build()
-        await interaction.response.edit_message(view=self)
+        await interaction.response.edit_message(view=self, attachments=[self.file()])
         await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
         self.cog.active_hl.discard((self.ctx.guild.id, self.ctx.author.id))
         self.timeout = 60
@@ -405,6 +448,7 @@ class HighLowView(CasinoView):
             self.build()
             await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
             self.cog.active_hl.discard((self.ctx.guild.id, self.ctx.author.id))
+            return await self.disable_all(self.file())
         await self.disable_all()
 
 
@@ -457,11 +501,13 @@ class Casino(commands.Cog):
         return bet
 
     async def show(self, ctx, view, interaction=None):
+        file = view.file() if hasattr(view, "file") else None  # blackjack en high low hebben een tafel-afbeelding
         if interaction:
-            await interaction.response.edit_message(view=view)
+            await interaction.response.edit_message(view=view, **({"attachments": [file]} if file else {}))
             view.message = interaction.message
         else:
-            view.message = await ctx.send(view=view, allowed_mentions=discord.AllowedMentions.none())
+            view.message = await ctx.send(view=view, allowed_mentions=discord.AllowedMentions.none(),
+                                          **({"file": file} if file else {}))
 
     # ---- slots ----
     async def play_slots(self, ctx, bet: int, interaction=None):
