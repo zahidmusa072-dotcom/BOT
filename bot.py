@@ -4,10 +4,12 @@ import sys
 
 import discord
 from discord.ext import commands
+from discord.ext.commands.core import _CaseInsensitiveDict
 
 from core import config
+from core import ui
 from core.database import Database
-from core.utils import Blacklisted, Restricted, UserError, err, game_prefix
+from core.utils import Blacklisted, Restricted, UserError, all_prefixes, err, game_prefix
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 log = logging.getLogger("bot")
@@ -43,15 +45,17 @@ COGS = [
 
 
 async def get_prefix(bot: "Bot", message: discord.Message):
-    base = config.DEFAULT_PREFIX
+    base = [config.DEFAULT_PREFIX]
     if message.guild:
-        base = (await bot.db.get(message.guild.id))["prefix"]
+        base = all_prefixes(await bot.db.get(message.guild.id))  # hoofdprefix + extra's, hoofdletters maken niet uit
     extra = game_prefix(bot, message.content)
-    return commands.when_mentioned_or(base, *([extra] if extra else []))(bot, message)
+    return commands.when_mentioned_or(*base, *([extra] if extra else []))(bot, message)
 
 
 class Bot(commands.Bot):
     def __init__(self):
+        if config.MODERN_UI:
+            ui.install()
         intents = discord.Intents.default()
         intents.members = True
         intents.message_content = True
@@ -63,6 +67,7 @@ class Bot(commands.Bot):
             intents=intents,
             help_command=None,
             case_insensitive=True,
+            strip_after_prefix=True,  # ', help' werkt ook
             owner_ids=config.OWNER_IDS or None,
             allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, replied_user=False),
         )
@@ -74,6 +79,11 @@ class Bot(commands.Bot):
         for cog in COGS:
             await self.load_extension(cog)
             log.info("Cog geladen: %s", cog)
+        # ook subcommands hoofdletterongevoelig (,Ticket Setup)
+        for cmd in self.walk_commands():
+            if isinstance(cmd, commands.Group) and not cmd.case_insensitive:
+                cmd.case_insensitive = True
+                cmd.all_commands = _CaseInsensitiveDict(cmd.all_commands)
         if config.DASHBOARD_ENABLED:
             from dashboard.server import Dashboard
 
@@ -95,9 +105,11 @@ class Bot(commands.Bot):
 
     async def close(self):
         if self.dashboard:
-            await self.dashboard.stop()
-        await self.db.close()
+            dashboard, self.dashboard = self.dashboard, None
+            await dashboard.stop()
+        # eerst de cogs uitladen (cog_unload kan de database nog nodig hebben), daarna pas de db dicht
         await super().close()
+        await self.db.close()
 
     async def on_command_error(self, ctx: commands.Context, error: commands.CommandError):
         if hasattr(ctx.command, "on_error"):
@@ -145,8 +157,16 @@ async def main():
         print("DISCORD_TOKEN ontbreekt. Kopieer .env.example naar .env en vul je token in.")
         sys.exit(1)
     bot = Bot()
-    async with bot:
-        await bot.start(config.TOKEN)
+    try:
+        async with bot:
+            await bot.start(config.TOKEN)
+    except discord.LoginFailure:
+        print("\n[FOUT] Je token klopt niet. Verwijder het bestand .env en start opnieuw met de juiste token.")
+    except discord.PrivilegedIntentsRequired:
+        print(
+            "\n[FOUT] Zet in de Discord Developer Portal bij 'Bot' deze 3 schakelaars aan en sla op:\n"
+            "  - Presence Intent\n  - Server Members Intent\n  - Message Content Intent"
+        )
 
 
 if __name__ == "__main__":

@@ -4,11 +4,12 @@ import discord
 from discord.ext import commands
 
 from core import config
-from core.utils import embed, err, ok
+from core.utils import all_prefixes, embed, err, ok
 
 CATEGORY_NAMES = {
     "Core": "⚙️ Algemeen",
     "Moderation": "🔨 Moderatie",
+    "Blacklist": "⛔ Blacklist",
     "Verify": "✅ Verificatie",
     "Tickets": "🎫 Tickets",
     "Stats": "📊 Statistieken",
@@ -37,28 +38,40 @@ CATEGORY_NAMES = {
 
 
 class HelpSelect(discord.ui.Select):
-    def __init__(self, bot: commands.Bot, prefix: str, author_id: int):
+    def __init__(self, bot: commands.Bot, prefix: str, author_id: int, cogs: list[str], placeholder: str = "Kies een categorie…"):
         self.bot = bot
         self.prefix = prefix
         self.author_id = author_id
         options = [
-            discord.SelectOption(label=label.split(" ", 1)[1], value=cog, emoji=label.split(" ", 1)[0])
-            for cog, label in CATEGORY_NAMES.items()
-            if bot.get_cog(cog)
+            discord.SelectOption(label=CATEGORY_NAMES[cog].split(" ", 1)[1], value=cog, emoji=CATEGORY_NAMES[cog].split(" ", 1)[0])
+            for cog in cogs
         ]
-        super().__init__(placeholder="Kies een categorie…", options=options)
+        super().__init__(placeholder=placeholder, options=options)
+
+    @staticmethod
+    def build(view: discord.ui.View, bot: commands.Bot, prefix: str, author_id: int):
+        """Discord staat max 25 keuzes per menu toe: bij meer categorieën komen er twee menu's."""
+        cogs = [cog for cog in CATEGORY_NAMES if bot.get_cog(cog)]
+        if len(cogs) <= 25:
+            view.add_item(HelpSelect(bot, prefix, author_id, cogs))
+            return
+        half = (len(cogs) + 1) // 2
+        view.add_item(HelpSelect(bot, prefix, author_id, cogs[:half], "Beheer en moderatie…"))
+        view.add_item(HelpSelect(bot, prefix, author_id, cogs[half:], "Spellen, fun en meer…"))
 
     async def callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.author_id:
             return await interaction.response.send_message("Dit menu is niet van jou.", ephemeral=True)
         cog = self.bot.get_cog(self.values[0])
+        if cog is None:
+            return await interaction.response.send_message("Deze categorie is niet meer beschikbaar.", ephemeral=True)
         lines = []
         for cmd in cog.walk_commands():
             if cmd.hidden:
                 continue
             desc = (cmd.help or cmd.short_doc or "").split("\n")[0]
             lines.append(f"`{self.prefix}{cmd.qualified_name}` — {desc}")
-        e = embed("\n".join(lines) or "Geen commands.", title=CATEGORY_NAMES[self.values[0]])
+        e = embed(("\n".join(lines) or "Geen commands.")[:4096], title=CATEGORY_NAMES[self.values[0]])
         e.set_footer(text=f"{len(lines)} commands • {self.prefix}help <command> voor details")
         await interaction.response.edit_message(embed=e)
 
@@ -82,6 +95,8 @@ class Core(commands.Cog):
             e.add_field(name="Gebruik", value=f"`{prefix}{cmd.qualified_name} {cmd.signature}`".strip(), inline=False)
             if cmd.aliases:
                 e.add_field(name="Aliassen", value=", ".join(f"`{a}`" for a in cmd.aliases), inline=False)
+            if ctx.guild:
+                e.add_field(name="Prefixes", value=" ".join(f"`{p}{cmd.qualified_name}`" for p in await self.prefixes_for(ctx.guild, cmd)), inline=False)
             if isinstance(cmd, commands.Group):
                 subs = "\n".join(
                     f"`{prefix}{c.qualified_name} {c.signature}`".strip() + f" — {c.short_doc}" for c in cmd.commands
@@ -89,9 +104,14 @@ class Core(commands.Cog):
                 e.add_field(name="Subcommands", value=subs[:1024] or "-", inline=False)
             return await ctx.send(embed=e)
 
+        if ctx.guild:
+            settings = await self.bot.db.get(ctx.guild.id)
+            prefixes = " ".join(f"`{p}`" for p in [settings["prefix"], *settings.get("prefixes", [])])
+        else:
+            prefixes = f"`{config.DEFAULT_PREFIX}`"
         e = embed(
-            f"Prefix: `{prefix}` • Kies hieronder een categorie.\n"
-            f"Gebruik `{prefix}help <command>` voor details.",
+            f"Prefixes: {prefixes} of {self.bot.user.mention}\n"
+            f"Kies hieronder een categorie • `{prefix}help <command>` voor details",
             title=f"{self.bot.user.name} — help",
         )
         for cog, label in CATEGORY_NAMES.items():
@@ -103,26 +123,91 @@ class Core(commands.Cog):
             e.add_field(name="🌐 Dashboard", value=config.DASHBOARD_URL, inline=False)
         e.set_thumbnail(url=self.bot.user.display_avatar.url)
         view = discord.ui.View(timeout=120)
-        view.add_item(HelpSelect(self.bot, prefix, ctx.author.id))
+        HelpSelect.build(view, self.bot, prefix, ctx.author.id)
         await ctx.send(embed=e, view=view)
+
+    async def prefixes_for(self, guild: discord.Guild, cmd: commands.Command) -> list[str]:
+        """Alle prefixes waarmee dit command werkt in deze server."""
+        data = await self.bot.db.get(guild.id)
+        out = [data["prefix"], *data.get("prefixes", [])]
+        if cmd.cog_name in ("Games", "Casino"):  # spellen werken ook met de game-prefix (bv. wcf all)
+            out += config.GAME_PREFIXES
+        return out
 
     @commands.command()
     async def ping(self, ctx):
         """Toon de latency van de bot."""
         await ctx.send(embed=embed(f"🏓 **{round(self.bot.latency * 1000)}ms**"))
 
-    @commands.command()
+    @commands.group(invoke_without_command=True, aliases=["prefixes"])
     @commands.guild_only()
-    @commands.has_permissions(manage_guild=True)
     async def prefix(self, ctx, new_prefix: str = None):
-        """Bekijk of wijzig de prefix."""
-        if not new_prefix:
-            s = await self.bot.db.get(ctx.guild.id)
-            return await ctx.send(embed=embed(f"Huidige prefix: `{s['prefix']}`"))
-        if len(new_prefix) > 5:
-            return await ctx.send(embed=err("Prefix mag maximaal 5 tekens zijn."))
-        await self.bot.db.update(ctx.guild.id, prefix=new_prefix)
-        await ctx.send(embed=ok(f"Prefix gewijzigd naar `{new_prefix}`"))
+        """Bekijk alle prefixes, of zet de hoofdprefix: ,prefix !"""
+        if new_prefix:
+            return await self.prefix_set(ctx, new_prefix)
+        s = await self.bot.db.get(ctx.guild.id)
+        extra = s.get("prefixes", [])
+        lines = [f"**Hoofdprefix** · `{s['prefix']}`",
+                 "**Extra** · " + (" ".join(f"`{p}`" for p in extra) or "geen"),
+                 f"**Altijd** · {self.bot.user.mention} (mention)"]
+        e = embed("\n".join(lines), title="⌨️ Prefixes")
+        e.set_footer(text=f"{s['prefix']}prefix set <p> • {s['prefix']}prefix add <p> • {s['prefix']}prefix remove <p>")
+        await ctx.send(embed=e)
+
+    @staticmethod
+    def _valid_prefix(p: str) -> str | None:
+        if not p or len(p) > 5 or any(c.isspace() for c in p):
+            return "Een prefix is 1 tot 5 tekens zonder spaties."
+        if p.startswith(("<@", "<#", "@")):
+            return "Gebruik geen mention als prefix."
+        return None
+
+    @prefix.command(name="set")
+    @commands.has_permissions(manage_guild=True)
+    async def prefix_set(self, ctx, new_prefix: str):
+        """Zet de hoofdprefix."""
+        if problem := self._valid_prefix(new_prefix):
+            return await ctx.send(embed=err(problem))
+        data = await self.bot.db.get(ctx.guild.id)
+        data["prefix"] = new_prefix
+        data["prefixes"] = [p for p in data.get("prefixes", []) if p != new_prefix]
+        await self.bot.db.save(ctx.guild.id, data)
+        await ctx.send(embed=ok(f"Hoofdprefix is nu `{new_prefix}`"))
+
+    @prefix.command(name="add")
+    @commands.has_permissions(manage_guild=True)
+    async def prefix_add(self, ctx, new_prefix: str):
+        """Voeg een extra prefix toe (max 5)."""
+        if problem := self._valid_prefix(new_prefix):
+            return await ctx.send(embed=err(problem))
+        data = await self.bot.db.get(ctx.guild.id)
+        extra = data.setdefault("prefixes", [])
+        if new_prefix == data["prefix"] or new_prefix in extra:
+            return await ctx.send(embed=err(f"`{new_prefix}` werkt al."))
+        if len(extra) >= 5:
+            return await ctx.send(embed=err("Maximaal 5 extra prefixes."))
+        extra.append(new_prefix)
+        await self.bot.db.save(ctx.guild.id, data)
+        await ctx.send(embed=ok(f"`{new_prefix}` werkt nu ook. Prefixes: " + " ".join(f"`{p}`" for p in [data['prefix'], *extra])))
+
+    @prefix.command(name="remove", aliases=["del", "delete"])
+    @commands.has_permissions(manage_guild=True)
+    async def prefix_remove(self, ctx, old_prefix: str):
+        """Verwijder een extra prefix."""
+        data = await self.bot.db.get(ctx.guild.id)
+        extra = data.setdefault("prefixes", [])
+        if old_prefix not in extra:
+            return await ctx.send(embed=err(f"`{old_prefix}` is geen extra prefix." + (" De hoofdprefix verander je met `prefix set`." if old_prefix == data["prefix"] else "")))
+        extra.remove(old_prefix)
+        await self.bot.db.save(ctx.guild.id, data)
+        await ctx.send(embed=ok(f"`{old_prefix}` verwijderd."))
+
+    def _targets(self) -> dict[str, str]:
+        """geldige doelen voor een command-prefix: categorie (cog) of command -> nette naam"""
+        out = {name.lower(): CATEGORY_NAMES.get(name, name) for name in self.bot.cogs}
+        for c in self.bot.commands:
+            out.setdefault(c.name, f"{c.name}")
+        return out
 
     @commands.command()
     @commands.guild_only()
