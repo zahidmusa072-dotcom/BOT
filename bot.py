@@ -7,7 +7,7 @@ from discord.ext import commands
 
 from core import config
 from core.database import Database
-from core.utils import Blacklisted, Restricted, err, game_prefix
+from core.utils import Blacklisted, Restricted, UserError, err, game_prefix
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 log = logging.getLogger("bot")
@@ -33,6 +33,11 @@ COGS = [
     "cogs.info",
     "cogs.modplus",
     "cogs.greet",
+    "cogs.fun",
+    "cogs.community",
+    "cogs.levels",
+    "cogs.servertools",
+    "cogs.lastfm",
 ]
 
 
@@ -99,6 +104,8 @@ class Bot(commands.Bot):
         error = getattr(error, "original", error)
         if isinstance(error, (commands.CommandNotFound, Blacklisted)):
             return
+        if isinstance(error, UserError):
+            return await ctx.send(embed=err(str(error)))
         if isinstance(error, Restricted):  # stil negeren, of een korte hint die vanzelf verdwijnt
             if str(error):
                 await ctx.send(embed=err(str(error)), delete_after=6)

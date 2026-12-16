@@ -122,6 +122,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "hardbans": [],  # user ids die verbannen blijven, ook als iemand ze unbant
     "imute_role": None,
     "rmute_role": None,
+    "levels": {"enabled": False, "channel": None, "announce": True, "roles": {}},  # roles: {"level": rol id}
+    "reaction_roles": {},  # {"bericht id": {"emoji": rol id}}
+    "starboard": {"channel": None, "threshold": 3, "emoji": "⭐"},
+    "sticky": {},  # {"kanaal id": {"text": tekst, "last": bericht id}}
+    "counters": {},  # {"kanaal id": "members" | "humans" | "bots" | "boosts"}
 }
 
 SCHEMA = """
@@ -174,6 +179,24 @@ CREATE TABLE IF NOT EXISTS cases (
 CREATE TABLE IF NOT EXISTS afk (
     guild_id INTEGER, user_id INTEGER, message TEXT, since INTEGER,
     PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS community (
+    guild_id INTEGER, user_id INTEGER,
+    cookies INTEGER DEFAULT 0, last_cookie INTEGER DEFAULT 0,
+    luck INTEGER DEFAULT 0, last_pray INTEGER DEFAULT 0,
+    partner INTEGER DEFAULT 0, married_at INTEGER DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS levels (
+    guild_id INTEGER, user_id INTEGER,
+    xp INTEGER DEFAULT 0, level INTEGER DEFAULT 0, last_xp INTEGER DEFAULT 0, messages INTEGER DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS starboard_posts (
+    message_id INTEGER PRIMARY KEY, guild_id INTEGER, star_message_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS lastfm (
+    user_id INTEGER PRIMARY KEY, username TEXT
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,

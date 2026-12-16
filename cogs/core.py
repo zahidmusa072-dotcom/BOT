@@ -27,6 +27,11 @@ CATEGORY_NAMES = {
     "Info": "ℹ️ Info",
     "ModPlus": "🔨 Moderatie extra",
     "Greet": "👋 Welkom & automatisch",
+    "Fun": "🎱 Fun",
+    "Community": "🎭 Social",
+    "Levels": "⭐ Levels",
+    "ServerTools": "🧩 Reaction roles, starboard & meer",
+    "LastFM": "🎵 Last.fm",
 }
 
 

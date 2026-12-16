@@ -29,6 +29,8 @@ CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "")
 DASHBOARD_SECRET = os.getenv("DASHBOARD_SECRET", "change-me")
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+# Gratis key van last.fm/api voor de .fm commands
+LASTFM_API_KEY = os.getenv("LASTFM_API_KEY", "")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 AI_MODEL = os.getenv("AI_MODEL", "claude-opus-5-5")
 WHISPER_LOCAL_MODEL = os.getenv("WHISPER_LOCAL_MODEL", "base")

@@ -120,6 +120,10 @@ class Blacklisted(commands.CheckFailure):
     """Iemand op de blacklist probeert een command: de bot negeert het zonder melding."""
 
 
+class UserError(commands.CommandError):
+    """Een fout met een nette uitleg voor de gebruiker (bv. "Last.fm staat niet aan")."""
+
+
 class Restricted(commands.CheckFailure):
     """Een lid mag dit command hier niet gebruiken (restricties). Met een tekst krijgt hij een korte hint."""
 

@@ -23,6 +23,11 @@ Alles-in-één bot met prefix `.` en een eigen web dashboard.
 | 🔨 Moderatie extra | `.tempban @user 7d`, `.hardban` (blijft verbannen, alleen de eigenaar heft op), `.nuke` (kanaal leegmaken, met bevestiging), `.lockdown [all]`, `.stripstaff`, `.forcenickname`, `.imute`, `.rmute`, `.history @user` (alle acties van staff) |
 | 👋 Welkom & automatisch | `.autorole @rol`, `.welcome`/`.goodbye`/`.boost #kanaal <bericht>` met variabelen als `{user.mention}` en `{guild.count}`, `.autoresponder add trigger, antwoord` |
 | ℹ️ Info | `.banner`, `.serveravatar`, `.roleinfo`, `.inrole`, `.boosters`, `.afk` |
+| 🎱 Fun | `.8ball`, `.roll 2d20`, `.choose a, b, c`, `.ship @a @b`, `.emoji` (emoji vergroten), `.define <woord>` en `.translate <taal> <tekst>` (via de AI van de bot) |
+| 🎭 Social | `.cookie @user`, `.pray`, `.curse`, `.marry @user` (de ander zegt ja of nee), `.divorce`, `.profile` |
+| ⭐ Levels | Standaard uit: `.levels on`. Xp voor berichten (één keer per minuut), `.rank` met een eigen kaart, `.levels` voor de top 10, `.levelrole 5 @rol` |
+| 🧩 Server tools | `.reactionrole add <bericht-link> <emoji> @rol`, `.starboard #kanaal [aantal]`, `.sticky #kanaal <tekst>`, `.counter members/humans/bots/boosts` |
+| 🎵 Last.fm | `.lastfm set <naam>`, `.fm` (wat je nu luistert), `.topartists [7d/1m/1y/all]`. Nodig: `LASTFM_API_KEY` in de .env |
 | 🌐 Dashboard | login met Discord, alle modules instellen, panelen versturen, giveaways starten, staff leaderboard |
 
 ---
