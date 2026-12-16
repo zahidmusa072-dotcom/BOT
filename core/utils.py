@@ -125,6 +125,6 @@ def game_prefix(bot, content: str) -> str | None:
         rest = content[len(p):].lstrip()
         name = rest.split(maxsplit=1)[0].lower() if rest else ""
         cmd = bot.all_commands.get(name)
-        if cmd and cmd.cog_name == "Games":
+        if cmd and cmd.cog_name in ("Games", "Casino"):
             return content[: len(content) - len(rest)]  # inclusief eventuele spatie
     return None
