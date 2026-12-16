@@ -34,6 +34,7 @@ CATEGORY_NAMES = {
     "ServerTools": "🧩 Reaction roles, starboard & meer",
     "LastFM": "🎵 Last.fm",
     "Media": "🖼️ Gif, foto & wallpaper",
+    "Mimic": "🪞 Mimic & shapeshift",
 }
 
 
