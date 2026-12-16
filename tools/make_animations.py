@@ -257,115 +257,120 @@ def draw_mine(lit: float = 1.0) -> Image.Image:
 
 
 # ---------------- VoiceMaster-iconen (stilstaand) ----------------
-# Eén stijl: een limoen symbool met inktrand. Alles op 128x128, getekend op 4x.
-VM_INK = (11, 12, 15, 255)
-VM_LIME = (198, 243, 107, 255)
-VM_WHITE = (240, 242, 245, 255)
+# Eigen "neon" stijl: een donker tegeltje met een gloeiend mint (#00ff9f) symbool. Geen ogen of gezichtjes.
+VM_MINT = (0, 255, 159, 255)
+VM_MINT_LIGHT = (170, 255, 222, 255)
+VM_MINT_DARK = (0, 196, 122, 255)
+VM_CORAL = (255, 92, 112, 255)
+VM_TILE = (16, 19, 24, 255)
 
 
-def _vm(draw_fn) -> Image.Image:
+def _neon(glyph_fn, accent_fn=None) -> Image.Image:
+    """glyph_fn(draw) tekent het symbool op een masker (wit = symbool), in 128-coördinaten via P()."""
     im = blank()
-    draw_fn(ImageDraw.Draw(im), im)
-    return sticker(im, 4.2)
+    tile = mask_of(lambda m: m.rounded_rectangle(P([(4, 4), (124, 124)]), radius=30 * S, fill=255))
+    paint(im, tile, (26, 30, 37, 255), VM_TILE)
+    ring = mask_of(lambda m: m.rounded_rectangle(P([(4, 4), (124, 124)]), radius=30 * S, outline=255, width=round(3 * S)))
+    paint(im, ring.point(lambda v: v * 0.55), VM_MINT_DARK)
+    glyph = mask_of(glyph_fn)
+    glow = Image.new("RGBA", im.size, (0, 255, 159, 0))
+    glow.putalpha(glyph.filter(ImageFilter.GaussianBlur(7 * S)).point(lambda v: min(255, int(v * 1.3))))
+    im.alpha_composite(glow)
+    paint(im, glyph, VM_MINT_LIGHT, VM_MINT)
+    if accent_fn:
+        accent_fn(ImageDraw.Draw(im))
+    return im
+
+
+def _cut(m, box, r=0):
+    """Gat in het symbool (zwart = weg)."""
+    m.rounded_rectangle(P(box), radius=r * S, fill=0)
 
 
 def vm_lock(open_: bool = False) -> Image.Image:
-    def fn(d, im):
-        if open_:  # de beugel staat open: naar rechts gedraaid
-            d.arc(P([(46, 10), (94, 60)]), 180, 360, fill=VM_WHITE, width=round(10 * S))
-            d.line(P([(94, 35), (94, 46)]), fill=VM_WHITE, width=round(10 * S))
+    def g(m):
+        if open_:
+            m.arc(P([(52, 18), (90, 58)]), 180, 360, fill=255, width=round(9 * S))
+            m.line(P([(86, 38), (86, 46)]), fill=255, width=round(9 * S))
         else:
-            d.arc(P([(36, 12), (92, 64)]), 180, 360, fill=VM_WHITE, width=round(10 * S))
-            d.line(P([(36, 38), (36, 56)]), fill=VM_WHITE, width=round(10 * S))
-            d.line(P([(92, 38), (92, 56)]), fill=VM_WHITE, width=round(10 * S))
-        body = mask_of(lambda m: m.rounded_rectangle(P([(22, 52), (106, 118)]), radius=14 * S, fill=255))
-        paint(im, body, (220, 252, 150, 255), (150, 210, 60, 255))
-        d.ellipse(P([(56, 70), (72, 86)]), fill=VM_INK)
-        d.rounded_rectangle(P([(60, 80), (68, 102)]), radius=3 * S, fill=VM_INK)
-    return _vm(fn)
+            m.arc(P([(42, 20), (86, 64)]), 180, 360, fill=255, width=round(9 * S))
+            m.line(P([(42, 42), (42, 58)]), fill=255, width=round(9 * S))
+            m.line(P([(86, 42), (86, 58)]), fill=255, width=round(9 * S))
+        m.rounded_rectangle(P([(32, 56), (96, 106)]), radius=12 * S, fill=255)
+        m.ellipse(P([(57, 70), (71, 84)]), fill=0)
+        _cut(m, [(61, 78), (67, 94)], 2)
+    return _neon(g)
 
 
 def vm_ghost() -> Image.Image:
-    def fn(d, im):
-        pts = bezier((22, 70), (20, 12), (64, 12)) + bezier((64, 12), (108, 12), (106, 70))
-        pts += [(106, 112), (92, 100), (78, 114), (64, 100), (50, 114), (36, 100), (22, 112)]
-        m = mask_of(lambda mm: mm.polygon(P(pts), fill=255))
-        paint(im, m, (250, 251, 255, 255), (200, 206, 220, 255))
-        d.ellipse(P([(42, 46), (56, 64)]), fill=VM_INK)
-        d.ellipse(P([(72, 46), (86, 64)]), fill=VM_INK)
-        d.ellipse(P([(56, 72), (72, 84)]), fill=(70, 74, 90, 255))
-    return _vm(fn)
+    def g(m):  # silhouet zonder gezicht
+        pts = bezier((30, 66), (28, 20), (64, 20)) + bezier((64, 20), (100, 20), (98, 66))
+        pts += [(98, 104), (87, 94), (76, 106), (64, 94), (52, 106), (41, 94), (30, 104)]
+        m.polygon(P(pts), fill=255)
+    return _neon(g)
 
 
-def vm_eye() -> Image.Image:
-    def fn(d, im):
-        m = mask_of(lambda mm: mm.polygon(P(bezier((8, 64), (64, 4), (120, 64)) + bezier((120, 64), (64, 124), (8, 64))), fill=255))
-        paint(im, m, (250, 251, 255, 255), (214, 220, 230, 255))
-        ball(im, 64, 64, 26, (220, 252, 150, 255), (110, 180, 40, 255), gloss=False)
-        d = ImageDraw.Draw(im)
-        d.ellipse(P([(52, 52), (76, 76)]), fill=VM_INK)
-        d.ellipse(P([(56, 54), (64, 62)]), fill=VM_WHITE)
-    return _vm(fn)
+def vm_reveal() -> Image.Image:
+    def g(m):  # een fonkel: "zichtbaar"
+        pts = bezier((64, 18), (68, 60), (108, 64)) + bezier((108, 64), (68, 68), (64, 110))
+        pts += bezier((64, 110), (60, 68), (20, 64)) + bezier((20, 64), (60, 60), (64, 18))
+        m.polygon(P(pts), fill=255)
+        m.polygon(P(bezier((98, 22), (99, 31), (108, 32)) + bezier((108, 32), (99, 33), (98, 42))
+                    + bezier((98, 42), (97, 33), (88, 32)) + bezier((88, 32), (97, 31), (98, 22))), fill=255)
+    return _neon(g)
 
 
 def vm_crown() -> Image.Image:
-    def fn(d, im):
-        pts = [(14, 46), (40, 70), (64, 24), (88, 70), (114, 46), (104, 104), (24, 104)]
-        m = mask_of(lambda mm: mm.polygon(P(pts), fill=255))
-        paint(im, m, (255, 232, 120, 255), (224, 150, 16, 255))
-        d = ImageDraw.Draw(im)
-        d.rounded_rectangle(P([(22, 98), (106, 114)]), radius=5 * S, fill=(200, 128, 12, 255))
-        for x, y, col in ((14, 46, VM_LIME), (64, 24, (255, 96, 110, 255)), (114, 46, VM_LIME)):
-            d.ellipse(P([(x - 8, y - 8), (x + 8, y + 8)]), fill=col)
-        d.ellipse(P([(58, 76), (70, 88)]), fill=(120, 200, 255, 255))
-    return _vm(fn)
+    def g(m):
+        m.polygon(P([(24, 46), (46, 66), (64, 32), (82, 66), (104, 46), (96, 92), (32, 92)]), fill=255)
+        m.rounded_rectangle(P([(32, 96), (96, 106)]), radius=4 * S, fill=255)
+        for x, y in ((24, 44), (64, 30), (104, 44)):
+            m.ellipse(P([(x - 7, y - 7), (x + 7, y + 7)]), fill=255)
+    return _neon(g)
 
 
 def vm_disconnect() -> Image.Image:
-    """Iemand eruit zetten: een poppetje met een rood kruis."""
-    def fn(d, im):
-        ball(im, 50, 40, 20, (250, 251, 255, 255), (196, 202, 216, 255), gloss=False)
-        body = mask_of(lambda mm: mm.pieslice(P([(14, 64), (86, 136)]), 180, 360, fill=255))
-        paint(im, body, (250, 251, 255, 255), (196, 202, 216, 255))
-        d = ImageDraw.Draw(im)
-        d.ellipse(P([(70, 64), (118, 112)]), fill=(242, 72, 80, 255))
-        d.line(P([(84, 78), (104, 98)]), fill=VM_WHITE, width=round(7 * S))
-        d.line(P([(104, 78), (84, 98)]), fill=VM_WHITE, width=round(7 * S))
-    return _vm(fn)
+    def g(m):  # persoon zonder gezicht
+        m.ellipse(P([(36, 24), (70, 58)]), fill=255)
+        m.pieslice(P([(22, 64), (84, 126)]), 180, 360, fill=255)
+        m.rectangle(P([(22, 94), (84, 100)]), fill=255)
+
+    def x(d):
+        d.ellipse(P([(70, 62), (110, 102)]), fill=VM_TILE)
+        d.ellipse(P([(74, 66), (106, 98)]), fill=VM_CORAL)
+        d.line(P([(83, 75), (97, 89)]), fill=VM_TILE, width=round(6 * S))
+        d.line(P([(97, 75), (83, 89)]), fill=VM_TILE, width=round(6 * S))
+    return _neon(g, x)
 
 
 def vm_music() -> Image.Image:
-    def fn(d, im):
-        d.polygon(P([(46, 28), (106, 14), (106, 30), (46, 44)]), fill=VM_LIME)
-        d.line(P([(48, 30), (48, 92)]), fill=VM_LIME, width=round(9 * S))
-        d.line(P([(104, 16), (104, 80)]), fill=VM_LIME, width=round(9 * S))
-        ball(im, 34, 94, 17, (220, 252, 150, 255), (110, 180, 40, 255))
-        ball(im, 90, 82, 17, (220, 252, 150, 255), (110, 180, 40, 255))
-    return _vm(fn)
+    def g(m):
+        m.polygon(P([(48, 30), (100, 18), (100, 32), (48, 44)]), fill=255)
+        m.line(P([(50, 32), (50, 88)]), fill=255, width=round(8 * S))
+        m.line(P([(98, 20), (98, 78)]), fill=255, width=round(8 * S))
+        m.ellipse(P([(26, 76), (54, 100)]), fill=255)
+        m.ellipse(P([(74, 66), (102, 90)]), fill=255)
+    return _neon(g)
 
 
 def vm_info() -> Image.Image:
-    def fn(d, im):
-        ball(im, 64, 64, 54, (120, 190, 255, 255), (40, 100, 220, 255))
-        d = ImageDraw.Draw(im)
-        d.ellipse(P([(56, 28), (72, 44)]), fill=VM_WHITE)
-        d.rounded_rectangle(P([(56, 52), (72, 100)]), radius=4 * S, fill=VM_WHITE)
-    return _vm(fn)
+    def g(m):
+        m.ellipse(P([(22, 22), (106, 106)]), outline=255, width=round(8 * S))
+        m.ellipse(P([(57, 38), (71, 52)]), fill=255)
+        m.rounded_rectangle(P([(57, 58), (71, 90)]), radius=4 * S, fill=255)
+    return _neon(g)
 
 
 def vm_sign(plus: bool) -> Image.Image:
-    def fn(d, im):
-        m = mask_of(lambda mm: mm.rounded_rectangle(P([(14, 14), (114, 114)]), radius=26 * S, fill=255))
-        paint(im, m, (220, 252, 150, 255), (140, 200, 56, 255))
-        d = ImageDraw.Draw(im)
-        d.rounded_rectangle(P([(32, 56), (96, 72)]), radius=5 * S, fill=VM_INK)
+    def g(m):
+        m.rounded_rectangle(P([(30, 56), (98, 72)]), radius=7 * S, fill=255)
         if plus:
-            d.rounded_rectangle(P([(56, 32), (72, 96)]), radius=5 * S, fill=VM_INK)
-    return _vm(fn)
+            m.rounded_rectangle(P([(56, 30), (72, 98)]), radius=7 * S, fill=255)
+    return _neon(g)
 
 
 VM_ICONS = {
-    "lock": lambda: vm_lock(False), "unlock": lambda: vm_lock(True), "ghost": vm_ghost, "reveal": vm_eye,
+    "lock": lambda: vm_lock(False), "unlock": lambda: vm_lock(True), "ghost": vm_ghost, "reveal": vm_reveal,
     "claim": vm_crown, "disconnect": vm_disconnect, "music": vm_music, "info": vm_info,
     "increase": lambda: vm_sign(True), "decrease": lambda: vm_sign(False),
 }

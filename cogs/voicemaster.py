@@ -1,13 +1,10 @@
 """Eigen VoiceMaster: join-to-create kanalen met een knoppen-paneel en commands."""
 import asyncio
-import functools
-import io
 import logging
 import os
 
 import discord
 from discord.ext import commands
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from core.utils import err, ok
 
@@ -82,80 +79,24 @@ class MemberSelectView(discord.ui.View):
 
 # ---------------- eigen design ----------------
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FONT_DIR = os.path.join(ROOT, "assets", "fonts")
 ICON_DIR = os.path.join(ROOT, "assets", "emoji", "static")
-LIME = 0xC6F36B
+MINT = 0x00FF9F  # VoiceMaster kleur
 RED = 0xE5484D
 
 # knop -> (label, uitleg, gewone emoji als de app-emoji niet lukt)
 BUTTONS = {
-    "lock": ("Lock", "niemand kan er meer in", "🔒"),
-    "unlock": ("Unlock", "iedereen mag weer joinen", "🔓"),
-    "ghost": ("Ghost", "verberg je kanaal", "👻"),
-    "reveal": ("Reveal", "maak het weer zichtbaar", "👁️"),
-    "claim": ("Claim", "word eigenaar als de owner weg is", "👑"),
-    "disconnect": ("Kick", "gooi iemand eruit", "🔌"),
-    "music": ("Music", "alleen jij + bots praten", "🎵"),
-    "info": ("Info", "status van je kanaal", "ℹ️"),
-    "increase": ("Limit +", "één plek erbij", "➕"),
-    "decrease": ("Limit −", "één plek eraf", "➖"),
+    "lock": ("Lock", "je kanaal", "🔒"),
+    "unlock": ("Unlock", "je kanaal", "🔓"),
+    "ghost": ("Ghost", "je kanaal (verbergen)", "👻"),
+    "reveal": ("Reveal", "je kanaal (weer zichtbaar)", "✨"),
+    "claim": ("Claim", "het kanaal als de eigenaar weg is", "👑"),
+    "disconnect": ("Disconnect", "een member", "🔌"),
+    "music": ("Toggle", "music mode", "🎵"),
+    "info": ("View", "kanaal informatie", "ℹ️"),
+    "increase": ("Increase", "de user limit", "➕"),
+    "decrease": ("Decrease", "de user limit", "➖"),
 }
 ROWS = (("lock", "unlock", "ghost", "reveal", "claim"), ("disconnect", "music", "info", "increase", "decrease"))
-
-
-def _font(size: int, bold: bool = True):
-    names = ["SpaceGrotesk-Bold.ttf", "DejaVuSans-Bold.ttf"] if bold else ["SpaceGrotesk-Medium.ttf", "DejaVuSans.ttf"]
-    for name in names:
-        for path in (os.path.join(FONT_DIR, name), name):
-            try:
-                return ImageFont.truetype(path, size)
-            except OSError:
-                continue
-    return ImageFont.load_default()
-
-
-@functools.lru_cache(maxsize=64)
-def render_header(guild_name: str) -> bytes:
-    """De banner bovenaan het paneel: inktzwart, limoen accent, geluidsgolf en de tien iconen."""
-    W, H = 1200, 400
-    img = Image.new("RGBA", (W, H), (11, 12, 15, 255))
-    d = ImageDraw.Draw(img)
-    for x in range(0, W, 40):  # zacht raster
-        d.line([(x, 0), (x, H)], fill=(20, 22, 27))
-    for y in range(0, H, 40):
-        d.line([(0, y), (W, y)], fill=(20, 22, 27))
-    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).ellipse([780, 20, 1140, 280], fill=(198, 243, 107, 70))
-    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(90)))
-    d = ImageDraw.Draw(img)
-
-    # geluidsgolf rechts
-    bars = [30, 62, 104, 150, 118, 182, 136, 90, 160, 120, 74, 44, 22]
-    x0 = 760
-    for n, h in enumerate(bars):
-        x = x0 + n * 30
-        d.rounded_rectangle([x, 150 - h // 2, x + 16, 150 + h // 2], radius=8,
-                            fill=(198, 243, 107) if n % 3 else (236, 255, 190))
-
-    # tekst links
-    d.rounded_rectangle([64, 56, 64 + 150, 56 + 42], radius=21, fill=(198, 243, 107))
-    d.text((64 + 75, 56 + 21), "SENSA", font=_font(24), fill=(11, 12, 15), anchor="mm")
-    d.text((64, 120), "VoiceMaster", font=_font(96), fill=(240, 242, 245))
-    sub = guild_name if len(guild_name) <= 34 else guild_name[:33] + "…"
-    d.text((66, 236), f"Jouw kanaal, jouw regels  ·  {sub}", font=_font(30, bold=False), fill=(163, 166, 175))
-
-    # strook met de tien iconen onderaan
-    d.rounded_rectangle([48, 300, W - 48, 376], radius=22, fill=(18, 19, 24), outline=(42, 45, 53), width=2)
-    step = (W - 96) / len(BUTTONS)
-    for n, key in enumerate(BUTTONS):
-        try:
-            icon = Image.open(os.path.join(ICON_DIR, f"sensa_vm_{key}.png")).convert("RGBA").resize((52, 52), Image.LANCZOS)
-            img.alpha_composite(icon, (int(48 + step * n + step / 2 - 26), 312))
-        except OSError:
-            pass
-    buf = io.BytesIO()
-    img.convert("RGB").save(buf, "PNG", optimize=True)
-    return buf.getvalue()
 
 
 class Panel:
@@ -174,7 +115,7 @@ class Panel:
             return None
         return channel
 
-    async def done(self, i: discord.Interaction, key: str, text: str, color: int = LIME):
+    async def done(self, i: discord.Interaction, key: str, text: str, color: int = MINT):
         await i.response.send_message(view=Card(f"{self.cog.e(key)}  {text}", color), ephemeral=True)
 
     async def lock(self, i: discord.Interaction):
@@ -255,7 +196,7 @@ class Panel:
 class Card(discord.ui.LayoutView):
     """Kort antwoord in een kader (alleen zichtbaar voor jou)."""
 
-    def __init__(self, text: str, color: int = LIME):
+    def __init__(self, text: str, color: int = MINT):
         super().__init__(timeout=None)
         self.add_item(discord.ui.Container(discord.ui.TextDisplay(text), accent_colour=color))
 
@@ -268,7 +209,7 @@ class InfoCard(discord.ui.LayoutView):
         def state(on: bool, yes: str, no: str) -> str:
             return f"`{yes}`" if on else f"`{no}`"
 
-        box = discord.ui.Container(accent_colour=LIME)
+        box = discord.ui.Container(accent_colour=MINT)
         box.add_item(discord.ui.TextDisplay(f"### {cog.e('info')}  {ch.name}\n-# aangemaakt {discord.utils.format_dt(ch.created_at, 'R')}"))
         box.add_item(discord.ui.Separator())
         box.add_item(discord.ui.TextDisplay(
@@ -282,7 +223,7 @@ class InfoCard(discord.ui.LayoutView):
 
 
 def _button(cog: "VoiceMaster", panel: Panel, key: str) -> discord.ui.Button:
-    style = discord.ButtonStyle.danger if key == "disconnect" else discord.ButtonStyle.secondary
+    style = discord.ButtonStyle.secondary
     btn = discord.ui.Button(emoji=cog.e(key), style=style, custom_id=f"vm:{key}")
 
     async def callback(interaction: discord.Interaction):
@@ -293,24 +234,23 @@ def _button(cog: "VoiceMaster", panel: Panel, key: str) -> discord.ui.Button:
 
 
 class Interface(discord.ui.LayoutView):
-    """Het VoiceMaster paneel in Sensa-stijl: banner, korte uitleg en 2 rijen van 5 knoppen.
-    De custom_id's (vm:lock ...) zijn gelijk aan het oude paneel, dus oude panelen blijven werken."""
+    """Het VoiceMaster paneel: kader met titel, uitleg per knop en de serverfoto, daaronder 2 rijen van 5 knoppen.
+    De custom_id's (vm:lock ...) zijn gelijk aan de oude panelen, dus die blijven werken."""
 
-    def __init__(self, cog: "VoiceMaster", join: discord.abc.GuildChannel | None = None, banner: bool = True):
+    def __init__(self, cog: "VoiceMaster", guild: discord.Guild | None = None):
         super().__init__(timeout=None)
         panel = Panel(cog)
-        box = discord.ui.Container(accent_colour=LIME)
-        if banner:
-            box.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://voicemaster.png")))
-        start = f"Join {join.mention} en je krijgt meteen je eigen kanaal." if join else "Join het **Join to Create** kanaal voor je eigen kanaal."
-        box.add_item(discord.ui.TextDisplay(f"### Bedien je voice kanaal\n{start}\n-# Alleen de eigenaar kan de knoppen gebruiken, behalve Claim en Info."))
-        box.add_item(discord.ui.Separator(spacing=discord.SeparatorSpacing.large))
-        for row in ROWS:
-            box.add_item(discord.ui.TextDisplay("\n".join(f"{cog.e(k)}  **{BUTTONS[k][0]}** — {BUTTONS[k][1]}" for k in row)))
-            box.add_item(discord.ui.ActionRow(*(_button(cog, panel, k) for k in row)))
-        box.add_item(discord.ui.Separator())
-        box.add_item(discord.ui.TextDisplay("-# Sensa VoiceMaster  ·  `.vm` voor alle commands"))
+        usage = "\n".join(f"{cog.e(k)} — `{word}` {rest}" for k, (word, rest, _) in BUTTONS.items())
+        text = discord.ui.TextDisplay(
+            "## VoiceMaster Interface\nGebruik de knoppen hieronder om je voice kanaal te besturen.\n\n"
+            f"**Button Usage**\n{usage}"
+        )
+        icon = (guild.icon.url if guild and guild.icon else cog.bot.user.display_avatar.url if cog.bot.user else None)
+        box = discord.ui.Container(accent_colour=MINT)
+        box.add_item(discord.ui.Section(text, accessory=discord.ui.Thumbnail(icon)) if icon else text)
         self.add_item(box)
+        for row in ROWS:
+            self.add_item(discord.ui.ActionRow(*(_button(cog, panel, k) for k in row)))
 
 
 class VoiceMaster(commands.Cog):
@@ -324,7 +264,7 @@ class VoiceMaster(commands.Cog):
         return self.emoji.get(key, "")
 
     async def cog_load(self):
-        self.bot.add_view(Interface(self, banner=False))  # knoppen blijven werken na een herstart
+        self.bot.add_view(Interface(self))  # knoppen blijven werken na een herstart
         self._emoji_task = asyncio.create_task(self.setup_emoji())
 
     async def setup_emoji(self):
@@ -335,12 +275,12 @@ class VoiceMaster(commands.Cog):
         except Exception as e:
             return log.warning("Kon de app-emoji niet ophalen: %s", e)
         for key in BUTTONS:
-            name = f"sensa_vm_{key}"
+            name = f"sensa_vmn_{key}"  # n = neon-versie
             if name in existing:
                 self.emoji[key] = str(existing[name])
                 continue
             try:
-                with open(os.path.join(ICON_DIR, f"{name}.png"), "rb") as f:
+                with open(os.path.join(ICON_DIR, f"sensa_vm_{key}.png"), "rb") as f:
                     self.emoji[key] = str(await self.bot.create_application_emoji(name=name, image=f.read()))
             except Exception as e:
                 log.warning("Kon de emoji %s niet instellen: %s", name, e)
@@ -380,13 +320,7 @@ class VoiceMaster(commands.Cog):
         return join, interface
 
     async def send_interface(self, channel: discord.TextChannel):
-        s = (await self.bot.db.get(channel.guild.id))["voicemaster"]
-        join = channel.guild.get_channel(s.get("join_channel") or 0)
-        data = await asyncio.to_thread(render_header, channel.guild.name)
-        await channel.send(
-            view=Interface(self, join), file=discord.File(io.BytesIO(data), "voicemaster.png"),
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        await channel.send(view=Interface(self, channel.guild), allowed_mentions=discord.AllowedMentions.none())
 
     # ---------------- listener ----------------
     @commands.Cog.listener()
