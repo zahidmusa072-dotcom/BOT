@@ -22,6 +22,7 @@ CATEGORY_NAMES = {
     "Games": "🎰 Spellen",
     "Casino": "🎲 Casino",
     "Setup": "🧰 Setup",
+    "Blacklist": "⛔ Blacklist",
 }
 
 

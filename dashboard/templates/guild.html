@@ -359,6 +359,7 @@
       <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
         <div class="card">
           {{ toggle("enabled", ai.enabled, "AI chat aan", "Reageert bij een mention of reply, en op " ~ data.prefix ~ "ask") }}
+          {{ toggle("street", ai.street, "Straattaal", "De bot praat als een jongen van de straat: bro, wollah, ewa. Uit = gewoon casual Nederlands") }}
           {{ toggle("auto_transcribe", data.whisper.auto_transcribe, "Spraakberichten automatisch transcriberen", "Whisper zet elk spraakbericht om naar tekst") }}
         </div>
         <div class="card">

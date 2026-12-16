@@ -7,7 +7,7 @@ from discord.ext import commands
 
 from core import config
 from core.database import Database
-from core.utils import err, game_prefix
+from core.utils import Blacklisted, err, game_prefix
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 log = logging.getLogger("bot")
@@ -28,6 +28,7 @@ COGS = [
     "cogs.games",
     "cogs.casino",
     "cogs.setup",
+    "cogs.blacklist",
 ]
 
 
@@ -92,7 +93,7 @@ class Bot(commands.Bot):
         if hasattr(ctx.command, "on_error"):
             return
         error = getattr(error, "original", error)
-        if isinstance(error, commands.CommandNotFound):
+        if isinstance(error, (commands.CommandNotFound, Blacklisted)):
             return
         if isinstance(error, commands.MissingPermissions):
             perms = ", ".join(p.replace("_", " ") for p in error.missing_permissions)

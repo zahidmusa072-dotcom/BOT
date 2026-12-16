@@ -399,7 +399,7 @@ class Dashboard:
             data["ai"].update(
                 enabled=chk("enabled"), channels=_ints(form.getall("channels", [])),
                 chance=max(0, min(100, _int(g("chance")) or 0)), persona=g("persona", "")[:1500],
-                style_notes=g("style_notes", "")[:2000],
+                style_notes=g("style_notes", "")[:2000], street=chk("street"),
             )
             data["whisper"]["auto_transcribe"] = chk("auto_transcribe")
         await self.bot.db.save(guild.id, data)

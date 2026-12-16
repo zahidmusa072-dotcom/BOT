@@ -20,8 +20,9 @@ FLIP_SECONDS = 0.7  # zo lang draait de kaart bij high low
 DRAW_SECONDS = 2.5  # zo lang duurt de lottery-trekking
 
 # ---------------- slots ----------------
-# (symbool, gewicht, uitbetaling bij drie gelijke). Twee gelijke betaalt PAIR_PAY. Terugbetaling ~97%.
-REELS = [("🍒", 30, 4), ("🍋", 25, 6), ("🍇", 20, 10), ("🔔", 13, 20), ("💎", 8, 50), ("7️⃣", 4, 100)]
+# (symbool = sleutel van een eigen emoji, gewicht, uitbetaling bij drie gelijke).
+# Twee gelijke betaalt PAIR_PAY. Terugbetaling ~97%.
+REELS = [("s_cherry", 30, 4), ("s_lemon", 25, 6), ("s_grape", 20, 10), ("s_bell", 13, 20), ("s_gem", 8, 50), ("s_seven", 4, 100)]
 PAIR_PAY = 1.25
 
 
@@ -116,9 +117,10 @@ class SlotsView(CasinoView):
         e = self.games.cash_emoji
         won = int(bet * mult)
         a, b, c = reels
+        em = self.games.a
         box = discord.ui.Container(accent_colour=C_GREEN if mult >= 1 else C_RED)
         box.add_item(discord.ui.TextDisplay(f"## Slots\n-# {ctx.author.display_name} · bet {e} {fmt(bet)}"))
-        box.add_item(discord.ui.TextDisplay(f"# {a}  {b}  {c}"))
+        box.add_item(discord.ui.TextDisplay(f"# {em(a)}  {em(b)}  {em(c)}"))
         if mult >= 1:
             what = "Three of a kind" if a == b == c else "A pair"
             result = f"{what}! **x{mult:g}** and you won {self.games.a('cashwin')} **{fmt(won)}**"
@@ -130,7 +132,7 @@ class SlotsView(CasinoView):
             self.button(f"Double ({fmt(min(bet * 2, MAX_BET))})", discord.ButtonStyle.primary,
                         emoji=self.games.cash_partial(), disabled=bet >= MAX_BET, callback=self.double),
         ))
-        box.add_item(discord.ui.TextDisplay("-# 2 alike x1.25 · 🍒 x4 · 🍋 x6 · 🍇 x10 · 🔔 x20 · 💎 x50 · 7️⃣ x100"))
+        box.add_item(discord.ui.TextDisplay("-# 2 alike x1.25 · " + " · ".join(f"{em(s)} x{p}" for s, _, p in REELS)))
         self.add_item(box)
 
     async def again(self, interaction):
@@ -475,7 +477,7 @@ class Casino(commands.Cog):
             g, spin = self.games, self.games.a("reel")
             head = f"## Slots\n-# {ctx.author.display_name} · bet {g.cash_emoji} {fmt(bet)}"
             for stopped in range(3):
-                shown = reels[:stopped] + [spin] * (3 - stopped)
+                shown = [g.a(r) for r in reels[:stopped]] + [spin] * (3 - stopped)
                 await stage.show(TextView(f"{head}\n# {'  '.join(shown)}\nSpinning..."))
                 await stage.wait(REEL_SECONDS)
         await stage.show(SlotsView(self, ctx, bet, reels, mult))
@@ -485,7 +487,7 @@ class Casino(commands.Cog):
     async def slots(self, ctx, amount: str):
         """Draai de slots. Voorbeeld: slots 10k of slots all
 
-        Twee gelijke x1.25, drie gelijke: 🍒 x4, 🍋 x6, 🍇 x10, 🔔 x20, 💎 x50, 7️⃣ x100."""
+        Twee gelijke x1.25, drie gelijke: kers x4, citroen x6, druif x10, bel x20, diamant x50, zeven x100."""
         bet = await self.read_bet(ctx, amount)
         if bet is not None:
             await self.play_slots(ctx, bet)

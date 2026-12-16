@@ -98,7 +98,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "chance": 3,  # % kans dat hij uit zichzelf meepraat in die kanalen
         "persona": "",
         "style_notes": "",
+        "street": True,  # praat straattaal (zie STREET in cogs/ai.py)
+        "words": {},  # eigen straattaal-woorden van de server: {"woord": "betekenis en wanneer je het zegt"}
     },
+    # Leden die de bot hier niet mogen gebruiken (commands, spellen, AI, whisper)
+    "blacklist": [],
 }
 
 SCHEMA = """

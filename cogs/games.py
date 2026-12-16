@@ -45,16 +45,25 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONT_DIR = os.path.join(ROOT, "assets", "fonts")
 EMOJI_PATH = os.path.join(ROOT, "assets", "emoji", "cash.png")  # emoji (128x128)
 CASH_ICON_PATH = os.path.join(ROOT, "assets", "emoji", "cash_512.png")  # groot, voor afbeeldingen
-ANIM_DIR = os.path.join(ROOT, "assets", "emoji", "anim")  # geanimeerde emoji (tools/make_animations.py)
-# sleutel -> (naam van de app-emoji, gewone emoji als de upload niet lukt of animaties uit staan)
-ANIM_EMOJI = {
-    "coin": ("sensa_coin", "🪙"),
-    "card": ("sensa_card", "🎴"),
-    "reel": ("sensa_reel", "🎰"),
-    "gem": ("sensa_gem", "💎"),
-    "boom": ("sensa_boom", "💥"),
-    "cashwin": ("sensa_cashwin", None),  # None = het gewone cash-icoon
-    "draw": ("sensa_draw", "🎟️"),
+EMOJI_DIR = os.path.join(ROOT, "assets", "emoji")  # eigen emoji, getekend door tools/make_animations.py
+# sleutel -> (naam van de app-emoji, bestand, gewone emoji als de upload niet lukt)
+ANIM_EMOJI = {  # geanimeerd: alleen als GAME_ANIMATIONS aan staat
+    "coin": ("sensa_coin", "anim/sensa_coin.gif", "🪙"),
+    "card": ("sensa_card", "anim/sensa_card.gif", "🎴"),
+    "reel": ("sensa_reel", "anim/sensa_reel.gif", "🎰"),
+    "gem": ("sensa_gem", "anim/sensa_gem.gif", "@s_gem"),  # @ = val terug op een andere emoji
+    "boom": ("sensa_boom", "anim/sensa_boom.gif", "💥"),
+    "cashwin": ("sensa_cashwin", "anim/sensa_cashwin.gif", "@cash"),
+    "draw": ("sensa_draw", "anim/sensa_draw.gif", "🎟️"),
+}
+STATIC_EMOJI = {  # stilstaand: de slots-symbolen en de mijn
+    "s_cherry": ("sensa_s_cherry", "static/sensa_s_cherry.png", "🍒"),
+    "s_lemon": ("sensa_s_lemon", "static/sensa_s_lemon.png", "🍋"),
+    "s_grape": ("sensa_s_grape", "static/sensa_s_grape.png", "🍇"),
+    "s_bell": ("sensa_s_bell", "static/sensa_s_bell.png", "🔔"),
+    "s_gem": ("sensa_s_gem", "static/sensa_s_gem.png", "💎"),
+    "s_seven": ("sensa_s_seven", "static/sensa_s_seven.png", "7️⃣"),
+    "mine": ("sensa_mine", "static/sensa_mine.png", "💣"),
 }
 COIN_SECONDS = 1.3  # zo lang draait de munt voor de uitslag komt
 
@@ -466,7 +475,7 @@ class MinesView(discord.ui.LayoutView):
         b = discord.ui.Button(style=discord.ButtonStyle.secondary, label="​", disabled=shown)
         if shown:
             b.label = None
-            b.emoji = "💣" if i in self.mine_set else "💎"
+            b.emoji = self.cog.a("mine") if i in self.mine_set else self.cog.a("s_gem")
             if i in self.opened:  # zelf geopend: bewegende diamant, of een knal op de mijn
                 b.emoji = self.cog.a("boom") if i in self.mine_set else self.cog.a("gem")
                 b.style = discord.ButtonStyle.danger if i in self.mine_set else discord.ButtonStyle.success
@@ -673,11 +682,15 @@ class Games(commands.Cog):
         self.history: dict[int, list[int]] = {}
         self.claim_locks: dict[int, asyncio.Lock] = {}
         self.cash_emoji = config.CASH_EMOJI or FALLBACK_EMOJI
-        self.anim: dict[str, str | None] = {key: fallback for key, (_, fallback) in ANIM_EMOJI.items()}
+        self.anim: dict[str, str] = {key: fb for key, (_, _, fb) in (ANIM_EMOJI | STATIC_EMOJI).items()}
 
     def a(self, key: str) -> str:
-        """De geanimeerde emoji voor 'coin', 'reel', 'card', 'gem', 'boom', 'cashwin' of 'draw'."""
-        return self.anim.get(key) or self.cash_emoji
+        """Een eigen emoji: geanimeerd ('coin', 'reel', 'card', 'gem', 'boom', 'cashwin', 'draw')
+        of stilstaand ('s_cherry' ... 's_seven', 'mine')."""
+        value = self.anim.get(key, "")
+        if value == "@cash":
+            return self.cash_emoji
+        return self.a(value[1:]) if value.startswith("@") else value
 
     async def cog_load(self):
         await self.bot.db.conn.executescript(SCHEMA)
@@ -721,9 +734,9 @@ class Games(commands.Cog):
 
         if not config.CASH_EMOJI:
             self.cash_emoji = await ensure(EMOJI_NAME, EMOJI_PATH) or self.cash_emoji
-        if config.GAME_ANIMATIONS:
-            for key, (name, _) in ANIM_EMOJI.items():
-                self.anim[key] = await ensure(name, os.path.join(ANIM_DIR, f"{name}.gif")) or self.anim[key]
+        wanted = STATIC_EMOJI | (ANIM_EMOJI if config.GAME_ANIMATIONS else {})
+        for key, (name, file, _) in wanted.items():
+            self.anim[key] = await ensure(name, os.path.join(EMOJI_DIR, file)) or self.anim[key]
 
     def cash_partial(self):
         return discord.PartialEmoji.from_str(self.cash_emoji)

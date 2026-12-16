@@ -116,6 +116,10 @@ def has_dangerous_perms(perms: discord.Permissions) -> bool:
     return any(getattr(perms, p) for p in DANGEROUS_PERMS)
 
 
+class Blacklisted(commands.CheckFailure):
+    """Iemand op de blacklist probeert een command: de bot negeert het zonder melding."""
+
+
 def game_prefix(bot, content: str) -> str | None:
     """'wcf all', 'Wcf all' of 'w cf all': de game-prefix werkt alleen voor spel-commands,
     zodat gewone berichten die met een w beginnen nooit per ongeluk een command starten."""
