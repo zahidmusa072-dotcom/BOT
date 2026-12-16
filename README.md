@@ -43,6 +43,8 @@ Alles-in-één bot met prefix `.` en een eigen web dashboard.
 
 Verkeerde token ingevuld? Verwijder het bestand `sensa/.env` en start `start.bat` opnieuw.
 
+**Updaten (deploy):** sluit het bot-venster en dubbelklik opnieuw op `start.bat`. Hij haalt zelf de nieuwste versie van GitHub op (`git pull`), installeert nieuwe pakketten en start de bot. Crasht de bot, dan herstart hij vanzelf (max 5 keer).
+
 ## 1. Bot aanmaken: token + OAuth (5 minuten)
 
 Een token kan niemand anders voor je maken: die hoort bij **jouw** Discord-account. Zo haal je hem op:
