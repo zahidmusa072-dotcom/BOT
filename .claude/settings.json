@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./sensa/.env)",
+      "Read(./**/*.key)"
+    ]
+  }
+}
