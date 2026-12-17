@@ -11,12 +11,14 @@ from core.utils import err, ok
 log = logging.getLogger(__name__)
 
 
-async def set_everyone(channel: discord.abc.GuildChannel, **perms):
-    """Pas de @everyone overwrite aan zonder de andere instellingen (lock/ghost/music) te wissen."""
+async def set_everyone(cog: "VoiceMaster", channel: discord.abc.GuildChannel, **perms):
+    """Pas de @everyone overwrite aan zonder de andere instellingen (lock/ghost/music) te wissen.
+    Daarna krijgt de Manager rol dezelfde blokkade: een gesloten call kan hij niet joinen."""
     everyone = channel.guild.default_role
     ow = channel.overwrites_for(everyone)
     ow.update(**perms)
     await channel.set_permissions(everyone, overwrite=ow)
+    await cog.sync_manager(channel)
 
 
 class RenameModal(discord.ui.Modal, title="Kanaal hernoemen"):
@@ -120,22 +122,22 @@ class Panel:
 
     async def lock(self, i: discord.Interaction):
         if ch := await self._owned(i):
-            await set_everyone(ch, connect=False)
+            await set_everyone(self.cog, ch, connect=False)
             await self.done(i, "lock", f"{ch.mention} is **gelocked**.")
 
     async def unlock(self, i: discord.Interaction):
         if ch := await self._owned(i):
-            await set_everyone(ch, connect=None)
+            await set_everyone(self.cog, ch, connect=None)
             await self.done(i, "unlock", f"{ch.mention} is **unlocked**.")
 
     async def ghost(self, i: discord.Interaction):
         if ch := await self._owned(i):
-            await set_everyone(ch, view_channel=False)
+            await set_everyone(self.cog, ch, view_channel=False)
             await self.done(i, "ghost", f"{ch.mention} is **verborgen**.")
 
     async def reveal(self, i: discord.Interaction):
         if ch := await self._owned(i):
-            await set_everyone(ch, view_channel=None)
+            await set_everyone(self.cog, ch, view_channel=None)
             await self.done(i, "reveal", f"{ch.mention} is weer **zichtbaar**.")
 
     async def claim(self, i: discord.Interaction):
@@ -291,6 +293,41 @@ class VoiceMaster(commands.Cog):
             raise commands.NoPrivateMessage()
         return True
 
+    # ---------------- Manager rol (bijna-admin) ----------------
+    async def manager_role(self, guild: discord.Guild) -> discord.Role | None:
+        return guild.get_role((await self.bot.db.get(guild.id))["manager"]["role"] or 0)
+
+    @staticmethod
+    def manager_overwrite(channel: discord.abc.GuildChannel | None = None) -> discord.PermissionOverwrite:
+        """In VoiceMaster kanalen: niets aanpassen en niemand verplaatsen. Is de call gelocked of verborgen,
+        dan ook niet joinen of zien."""
+        ow = discord.PermissionOverwrite(manage_channels=False, manage_roles=False, move_members=False)
+        if channel is not None:
+            every = channel.overwrites_for(channel.guild.default_role)
+            if every.connect is False or every.view_channel is False:
+                ow.connect = False
+            if every.view_channel is False:
+                ow.view_channel = False
+        return ow
+
+    async def sync_manager(self, channel: discord.abc.GuildChannel):
+        role = await self.manager_role(channel.guild)
+        if role:
+            try:
+                await channel.set_permissions(role, overwrite=self.manager_overwrite(channel), reason="VoiceMaster: Manager rol")
+            except discord.HTTPException:
+                pass
+
+    async def sync_all_managers(self, guild: discord.Guild) -> int:
+        """Alle bestaande VoiceMaster kanalen bijwerken (na .setup manager)."""
+        done = 0
+        for row in await self.bot.db.fetchall("SELECT channel_id FROM vm_channels WHERE guild_id=?", guild.id):
+            ch = guild.get_channel(row["channel_id"])
+            if ch:
+                await self.sync_manager(ch)
+                done += 1
+        return done
+
     # ---------------- helpers ----------------
     async def owner_id(self, channel: discord.abc.GuildChannel) -> int | None:
         row = await self.bot.db.fetchone("SELECT owner_id FROM vm_channels WHERE channel_id=?", channel.id)
@@ -344,11 +381,13 @@ class VoiceMaster(commands.Cog):
             else:
                 category = member.guild.get_channel(s["category"] or 0) or after.channel.category
                 name = s["default_name"].replace("{user}", member.display_name)[:95]
+                manager = await self.manager_role(member.guild)
                 try:
                     ch = await member.guild.create_voice_channel(
                         name, category=category, user_limit=int(s["default_limit"] or 0),
                         overwrites={
                             **(category.overwrites if category else {}),
+                            **({manager: self.manager_overwrite()} if manager else {}),
                             member: discord.PermissionOverwrite(connect=True, view_channel=True, manage_channels=True, move_members=True, speak=True),
                             member.guild.me: discord.PermissionOverwrite(connect=True, view_channel=True, manage_channels=True, move_members=True),
                         },
@@ -432,28 +471,28 @@ class VoiceMaster(commands.Cog):
     async def vm_lock(self, ctx):
         """Lock je kanaal."""
         if ch := await self._require(ctx):
-            await set_everyone(ch, connect=False)
+            await set_everyone(self, ch, connect=False)
             await ctx.send(embed=ok("🔒 Gelocked."))
 
     @voicemaster.command(name="unlock")
     async def vm_unlock(self, ctx):
         """Unlock je kanaal."""
         if ch := await self._require(ctx):
-            await set_everyone(ch, connect=None)
+            await set_everyone(self, ch, connect=None)
             await ctx.send(embed=ok("🔓 Unlocked."))
 
     @voicemaster.command(name="hide", aliases=["ghost"])
     async def vm_hide(self, ctx):
         """Verberg je kanaal."""
         if ch := await self._require(ctx):
-            await set_everyone(ch, view_channel=False)
+            await set_everyone(self, ch, view_channel=False)
             await ctx.send(embed=ok("👻 Verborgen."))
 
     @voicemaster.command(name="reveal", aliases=["unhide", "unghost"])
     async def vm_reveal(self, ctx):
         """Maak je kanaal zichtbaar."""
         if ch := await self._require(ctx):
-            await set_everyone(ch, view_channel=None)
+            await set_everyone(self, ch, view_channel=None)
             await ctx.send(embed=ok("👁️ Zichtbaar."))
 
     @voicemaster.command(name="name", aliases=["rename"])
