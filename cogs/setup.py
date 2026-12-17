@@ -17,6 +17,7 @@ REASON = "Sensa setup"
 LOG_CATEGORY = "Sensa logs"
 LOG_CHANNELS = {"mod": "mod-logs", "message": "message-logs", "member": "member-logs", "ticket": "ticket-logs"}
 MUTE_ROLE = "Muted"
+HIDE_WORDS = ("senora", "señora")  # kanalen die de Manager rol standaard niet ziet
 
 # Server template: (categorie, [(kanaal, soort, alleen-lezen)], alleen staff)
 TEMPLATE = [
@@ -167,6 +168,61 @@ class Setup(commands.Cog):
                 pass
             await asyncio.sleep(0.5)  # rustig aan voor de rate limit
 
+    async def setup_manager(self, guild: discord.Guild, hidden: list | None = None, name: str = "Manager") -> str:
+        """Een rol die alles mag wat een admin mag, maar zonder de Administrator permissie.
+        Hij ziet de opgegeven kanalen niet (standaard alles met 'senora' in de naam) en kan
+        gesloten VoiceMaster calls niet joinen."""
+        data = await self.bot.db.get(guild.id)
+        perms = discord.Permissions(guild.me.guild_permissions.value)  # alles wat de bot zelf mag geven
+        perms.administrator = False
+        role = guild.get_role(data["manager"]["role"] or 0) or _find(guild.roles, name)
+        new = role is None
+        if new:
+            role = await guild.create_role(name=name, permissions=perms, colour=discord.Colour(0xF5A524), hoist=True, reason=REASON)
+        else:
+            await role.edit(permissions=perms, reason=REASON)
+        try:  # direct onder de bot: hoger dan alle andere staff
+            await role.edit(position=max(1, guild.me.top_role.position - 1), reason=REASON)
+        except discord.HTTPException:
+            pass
+
+        if not hidden:
+            hidden = [c for c in guild.channels if any(w in c.name.lower() for w in HIDE_WORDS)]
+        done = []
+        for ch in hidden:
+            try:
+                await ch.set_permissions(role, overwrite=self.hide_overwrite(ch), reason=REASON)
+                done.append(ch)
+            except discord.HTTPException:
+                pass
+        data = await self.bot.db.get(guild.id)
+        data["manager"] = {"role": role.id, "hidden": sorted({*data["manager"].get("hidden", []), *(c.id for c in done)})}
+        await self.bot.db.save(guild.id, data)
+
+        vm = self.bot.get_cog("VoiceMaster")
+        calls = await vm.sync_all_managers(guild) if vm else 0
+        hidden_ids = data["manager"]["hidden"]
+        hidden_text = " ".join(f"<#{i}>" for i in hidden_ids) or (
+            "nog geen kanaal gevonden met 'senora' in de naam. Geef het kanaal op: `setup manager #kanaal`"
+        )
+        return (
+            f"**Manager** {'aangemaakt' if new else 'bijgewerkt'}: {role.mention}\n"
+            f"Alle permissies behalve **Administrator**.\n"
+            f"Ziet niet: {hidden_text}\n"
+            f"VoiceMaster: kan gesloten calls niet joinen en geen calls aanpassen"
+            + (f" ({calls} open calls bijgewerkt)." if calls else ".")
+        )
+
+    @staticmethod
+    def hide_overwrite(channel) -> discord.PermissionOverwrite:
+        ow = discord.PermissionOverwrite(view_channel=False, manage_channels=False, manage_roles=False)
+        if isinstance(channel, (discord.VoiceChannel, discord.StageChannel, discord.CategoryChannel)):
+            ow.connect = False
+        if not isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
+            ow.send_messages = False
+            ow.read_message_history = False
+        return ow
+
     async def setup_template(self, guild: discord.Guild) -> str:
         made = []
         staff = _find(guild.roles, "Staff")
@@ -221,12 +277,14 @@ class Setup(commands.Cog):
         tpl_ok = all(_find(guild.categories, c) for c, _, _ in TEMPLATE)
         auto = [guild.get_role(i) for i in data["autoroles"]]
         auto = [r for r in auto if r]
+        manager = guild.get_role(data["manager"]["role"] or 0)
         return (
             f"{mark(logs_ok)} **Logs** · categorie met mod-, message-, member- en ticket-logs\n"
             f"{mark(mute_ok)} **Mute** · Muted rol op alle kanalen, voor `mute`\n"
             f"{mark(jail_ok)} **Jail** · jailed rol en een #jail kanaal\n"
             f"{mark(bool(auto))} **Autorole** · nieuwe leden krijgen meteen "
             + (" ".join(r.mention for r in auto) if auto else "@Member") + "\n"
+            f"{mark(bool(manager))} **Manager** · alles behalve Administrator, ziet de senora chat niet: `setup manager`\n"
             f"{mark(tpl_ok)} **Template** · rollen, categorieën en kanalen, plus logs, mute en autorole"
         )
 
@@ -270,6 +328,18 @@ class Setup(commands.Cog):
     async def setup_autorole_cmd(self, ctx):
         """Zet autorole aan: iedereen krijgt automatisch de @Member rol."""
         await self.run_and_reply(ctx, self.setup_autorole, "Autorole")
+
+    @setup_cmd.command(name="manager", aliases=["adminrol", "adminrole", "headstaff"])
+    async def setup_manager_cmd(self, ctx, *kanalen: discord.abc.GuildChannel):
+        """Maak een Manager rol: alles wat een admin kan, zonder Administrator.
+        Ziet de senora chat niet (of de kanalen die je opgeeft) en kan gesloten VoiceMaster calls niet joinen.
+        Voorbeeld: setup manager #senora-chat"""
+        async with ctx.typing():
+            try:
+                text, color = await self.setup_manager(ctx.guild, list(kanalen)), C_OK
+            except discord.Forbidden:
+                text, color = "**Manager** mislukt: ik mis rechten. Zet mijn rol bovenaan en geef me Administrator of Manage Roles.", C_RED
+        await ctx.send(view=ResultView(text, color))
 
     @setup_cmd.command(name="template")
     async def setup_template_cmd(self, ctx):
@@ -336,6 +406,19 @@ class Setup(commands.Cog):
         e.add_field(name="Rollen", value=roles, inline=False)
         e.set_footer(text=f"User ID {member.id}")
         await self._send(ch, e)
+
+    @commands.Cog.listener()
+    async def on_guild_channel_update(self, before, after: discord.abc.GuildChannel):
+        """Haalt iemand de blokkade voor de Manager rol weg van een verborgen kanaal? Dan zet de bot hem terug."""
+        data = await self.bot.db.get(after.guild.id)
+        if after.id not in data["manager"]["hidden"]:
+            return
+        role = after.guild.get_role(data["manager"]["role"] or 0)
+        if role and after.overwrites_for(role).view_channel is not False:
+            try:
+                await after.set_permissions(role, overwrite=self.hide_overwrite(after), reason="Sensa: Manager mag dit kanaal niet zien")
+            except discord.HTTPException:
+                pass
 
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel: discord.abc.GuildChannel):

@@ -114,6 +114,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "ignored": [],  # kanalen waar de bot leden helemaal negeert (ook de AI)
     },
     "autoroles": [],  # rollen die nieuwe leden meteen krijgen
+    "manager": {"role": None, "hidden": []},  # bijna-admin rol (zonder Administrator) + kanalen die hij niet ziet
     "greet": {  # berichten bij joinen, weggaan en boosten: {"channel": id, "message": tekst}
         "welcome": {"channel": None, "message": ""},
         "goodbye": {"channel": None, "message": ""},
