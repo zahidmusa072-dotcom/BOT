@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 venv/
 .venv/
+deploy/server-ip.txt
+*.key

@@ -1,0 +1,15 @@
+[Unit]
+Description=Sensa Discord bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/sensa-bot
+ExecStart=/home/ubuntu/sensa-bot/.venv/bin/python sensa/bot.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
