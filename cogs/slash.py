@@ -165,7 +165,7 @@ class Slash(commands.Cog):
             log.exception("Fout bij /%s", r.name)
             return await self.answer(interaction, "Er ging iets mis, probeer het opnieuw.")
         try:
-            await interaction.delete_original_response()  # het 'Sensa denkt na...' weghalen
+            await interaction.delete_original_response()  # het 'denkt na...' weghalen
         except discord.HTTPException:
             pass
 

@@ -7,14 +7,16 @@ import asyncio
 import discord
 from discord.ext import commands
 
+from core import config
 from core.utils import embed
 
 C_LIME = 0xC6F36B
 C_OK = 0x248046
 C_RED = 0xE5484D
-REASON = "Sensa setup"
+REASON = f"{config.BOT_NAME} setup"
 
-LOG_CATEGORY = "Sensa logs"
+LOG_CATEGORY = f"{config.BOT_NAME} logs"
+OLD_LOG_CATEGORIES = ("Sensa logs",)  # bestaande servers: die categorie blijft gewoon gebruikt
 LOG_CHANNELS = {"mod": "mod-logs", "message": "message-logs", "member": "member-logs", "ticket": "ticket-logs"}
 MUTE_ROLE = "Muted"
 HIDE_WORDS = ("senora", "señora")  # kanalen die de Manager rol standaard niet ziet
@@ -56,7 +58,9 @@ class Setup(commands.Cog):
         }
         if staff:
             overwrites[staff] = discord.PermissionOverwrite(view_channel=True, send_messages=False)
-        category = _find(guild.categories, LOG_CATEGORY)
+        category = _find(guild.categories, LOG_CATEGORY) or next(
+            (c for n in OLD_LOG_CATEGORIES if (c := _find(guild.categories, n))), None
+        )
         if not category:
             category = await guild.create_category(LOG_CATEGORY, overwrites=overwrites, reason=REASON)
             made.append(f"categorie **{LOG_CATEGORY}**")
@@ -416,7 +420,7 @@ class Setup(commands.Cog):
         role = after.guild.get_role(data["manager"]["role"] or 0)
         if role and after.overwrites_for(role).view_channel is not False:
             try:
-                await after.set_permissions(role, overwrite=self.hide_overwrite(after), reason="Sensa: Manager mag dit kanaal niet zien")
+                await after.set_permissions(role, overwrite=self.hide_overwrite(after), reason=f"{config.BOT_NAME}: Manager mag dit kanaal niet zien")
             except discord.HTTPException:
                 pass
 
@@ -460,7 +464,7 @@ class SetupPanel(discord.ui.LayoutView):
         self.cog, self.ctx = cog, ctx
         self.message: discord.Message | None = None
         box = discord.ui.Container(accent_colour=C_LIME)
-        box.add_item(discord.ui.TextDisplay(f"## Sensa setup\n-# {ctx.guild.name} · alles met één klik, er wordt nooit iets verwijderd"))
+        box.add_item(discord.ui.TextDisplay(f"## {config.BOT_NAME} setup\n-# {ctx.guild.name} · alles met één klik, er wordt nooit iets verwijderd"))
         box.add_item(discord.ui.Separator())
         box.add_item(discord.ui.TextDisplay(status))
         if note:
@@ -520,7 +524,7 @@ class ConfirmTemplate(discord.ui.LayoutView):
         box = discord.ui.Container(accent_colour=C_LIME)
         box.add_item(discord.ui.TextDisplay("## Server template\nDit wordt aangemaakt. Wat al bestaat (zelfde naam) wordt overgeslagen, er wordt niets verwijderd."))
         box.add_item(discord.ui.Separator())
-        box.add_item(discord.ui.TextDisplay(f"**Rollen**: @Staff, @Member (autorole: nieuwe leden krijgen hem meteen), @Muted\n{plan}\n**Sensa logs** (alleen staff): #mod-logs, #message-logs, #member-logs, #ticket-logs"))
+        box.add_item(discord.ui.TextDisplay(f"**Rollen**: @Staff, @Member (autorole: nieuwe leden krijgen hem meteen), @Muted\n{plan}\n**{LOG_CATEGORY}** (alleen staff): #mod-logs, #message-logs, #member-logs, #ticket-logs"))
         go = discord.ui.Button(label="Aanmaken", emoji="🏗️", style=discord.ButtonStyle.success)
         go.callback = self.go
         cancel = discord.ui.Button(label="Annuleren", style=discord.ButtonStyle.secondary)

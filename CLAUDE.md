@@ -1,6 +1,6 @@
-# Sensa (Discord-bot)
+# SECURE (Discord-bot, voorheen Sensa)
 
-Discord-bot in Python (discord.py 2.6+) voor de server Rwina. Prefix `.` (spellen ook `w`), plus een paar slash commands.
+Discord-bot in Python (discord.py 2.6+) voor de server Rwina. Zichtbare naam: `BOT_NAME` in `core/config.py` (standaard SECURE); mappen en bestanden heten nog `sensa`. Prefix `.` (spellen ook `w`), plus een paar slash commands.
 Draait 24/7 op een Oracle Cloud-server (Ubuntu 24.04) als systemd-service `sensa`.
 
 ## Opbouw

@@ -11,9 +11,11 @@ import time
 import discord
 from discord.ext import commands
 
+from core import config
 from core.utils import embed, err, ok
 
-WEBHOOK_NAME = "Sensa Mimic"
+WEBHOOK_NAME = f"{config.BOT_NAME} Mimic"
+OLD_WEBHOOK_NAMES = ("Sensa Mimic",)
 DEFAULT_MINUTES = 5
 MAX_MINUTES = 15
 
@@ -39,7 +41,7 @@ class Mimic(commands.Cog):
         if parent.id in self.hooks:
             return self.hooks[parent.id]
         hook = discord.utils.find(
-            lambda w: w.name == WEBHOOK_NAME and w.user and w.user.id == self.bot.user.id, await parent.webhooks()
+            lambda w: w.name in (WEBHOOK_NAME, *OLD_WEBHOOK_NAMES) and w.user and w.user.id == self.bot.user.id, await parent.webhooks()
         )
         if not hook:
             hook = await parent.create_webhook(name=WEBHOOK_NAME, reason="Mimic")

@@ -8,7 +8,7 @@ if /i not "%~1"=="__run" (
     exit /b
 )
 cd /d "%~2"
-title Sensa bot
+title SECURE bot
 
 rem ---- Python zoeken ----
 set "PY="

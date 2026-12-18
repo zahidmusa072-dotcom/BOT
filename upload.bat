@@ -2,9 +2,9 @@
 setlocal enabledelayedexpansion
 chcp 65001 >nul
 cd /d "%~dp0"
-title Sensa naar de server
+title SECURE naar de server
 
-rem Zet Sensa (de nieuwste versie in deze map) op je Oracle-server en herstart hem daar.
+rem Zet de bot (de nieuwste versie in deze map) op je Oracle-server en herstart hem daar.
 rem Eerste keer: vraagt het IP van je server en installeert alles op de server.
 
 set "KEY=%USERPROFILE%\.ssh\oracle.key"
@@ -56,7 +56,7 @@ echo  [4/4] Installeren en herstarten op de server ^(de eerste keer duurt dit ee
 del "%PKG%" >nul 2>nul
 
 echo.
-echo  Klaar! Sensa draait nu op de server. Zet de bot op je pc uit, anders reageert hij dubbel.
+echo  Klaar! SECURE draait nu op de server. Zet de bot op je pc uit, anders reageert hij dubbel.
 echo.
 pause
 exit /b 0
