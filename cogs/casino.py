@@ -4,6 +4,7 @@ Gebruikt het saldo, de cash-emoji en de regels (max inzet 250,000) van cogs/game
 Werkt ook met de game-prefix: wslots all, wbj 10k, whl 5k, wlottery 3.
 """
 import asyncio
+import logging
 import random
 
 import discord
@@ -12,8 +13,10 @@ from discord.ext import commands, tasks
 from core.cards import render_blackjack, render_highlow
 from cogs.games import C_GREEN, C_LIME, C_RED, HOUSE_EDGE, MAX_BET, Stage, TextView, fmt, parse_bet
 from core import config
+from core.guard import ActiveSet, keep_running
 from core.utils import now
 
+log = logging.getLogger(__name__)
 C_GREY = 0x5A5D66
 REEL_SECONDS = 0.6  # tijd tussen het stoppen van twee slots-rollen
 DEAL_SECONDS = 0.7  # tijd per kaart die de dealer omdraait of pakt
@@ -249,10 +252,10 @@ class BlackjackView(CasinoView):
         if config.GAME_ANIMATIONS and not bust:
             for shown in range(2, len(self.dealer) + 1):  # eerst de dichte kaart, dan elke kaart die hij pakt
                 self.build(dealing=shown)
-                await stage.show(self, self.file(dealing=shown))
+                await stage.show(self, await asyncio.to_thread(self.file, dealing=shown))
                 await stage.wait(DEAL_SECONDS)
         self.build()
-        await stage.show(self, self.file())
+        await stage.show(self, await asyncio.to_thread(self.file))
         self.timeout = 60
 
     async def hit(self, interaction):
@@ -263,7 +266,7 @@ class BlackjackView(CasinoView):
             self.settle()
             return await self.finish(interaction)
         self.build()
-        await interaction.response.edit_message(view=self, attachments=[self.file()])
+        await interaction.response.edit_message(view=self, attachments=[await asyncio.to_thread(self.file)])
 
     async def stand(self, interaction):
         if self.state != "play":
@@ -293,7 +296,7 @@ class BlackjackView(CasinoView):
             if self.payout:
                 await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
             self.cog.active_bj.discard((self.ctx.guild.id, self.ctx.author.id))
-            return await self.disable_all(self.file())
+            return await self.disable_all(await asyncio.to_thread(self.file))
         await self.disable_all()
 
 
@@ -416,10 +419,10 @@ class HighLowView(CasinoView):
             self.timeout = 60
         stage = Stage(self.ctx, interaction)
         if config.GAME_ANIMATIONS:
-            await stage.show(self.build_flip(old_card, old_streak), self.file(flipping=(old_card, old_mult)))
+            await stage.show(self.build_flip(old_card, old_streak), await asyncio.to_thread(self.file, flipping=(old_card, old_mult)))
             await stage.wait(FLIP_SECONDS)
         self.build()
-        await stage.show(self, self.file())
+        await stage.show(self, await asyncio.to_thread(self.file))
         self.busy = False
 
     async def higher(self, interaction):
@@ -433,7 +436,7 @@ class HighLowView(CasinoView):
             return await interaction.response.defer()
         self.state = "won"
         self.build()
-        await interaction.response.edit_message(view=self, attachments=[self.file()])
+        await interaction.response.edit_message(view=self, attachments=[await asyncio.to_thread(self.file)])
         await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
         self.cog.active_hl.discard((self.ctx.guild.id, self.ctx.author.id))
         self.timeout = 60
@@ -448,7 +451,7 @@ class HighLowView(CasinoView):
             self.build()
             await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
             self.cog.active_hl.discard((self.ctx.guild.id, self.ctx.author.id))
-            return await self.disable_all(self.file())
+            return await self.disable_all(await asyncio.to_thread(self.file))
         await self.disable_all()
 
 
@@ -473,8 +476,8 @@ class Casino(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.active_bj: set[tuple[int, int]] = set()
-        self.active_hl: set[tuple[int, int]] = set()
+        self.active_bj = ActiveSet(600)  # vergeet een vastgelopen spel na 10 minuten
+        self.active_hl = ActiveSet(600)
         self.draw_lock = asyncio.Lock()
 
     @property
@@ -501,7 +504,7 @@ class Casino(commands.Cog):
         return bet
 
     async def show(self, ctx, view, interaction=None):
-        file = view.file() if hasattr(view, "file") else None  # blackjack en high low hebben een tafel-afbeelding
+        file = await asyncio.to_thread(view.file) if hasattr(view, "file") else None  # blackjack en high low hebben een tafel-afbeelding
         if interaction:
             await interaction.response.edit_message(view=view, **({"attachments": [file]} if file else {}))
             view.message = interaction.message
@@ -640,11 +643,15 @@ class Casino(commands.Cog):
         await ctx.send(view=view)
 
     @tasks.loop(seconds=60)
+    @keep_running
     async def lottery_loop(self):
         async with self.draw_lock:
             due = await self.bot.db.fetchall("SELECT guild_id, channel_id FROM lottery WHERE ends_at <= ?", now())
             for row in due:
-                await self.draw(row["guild_id"], row["channel_id"])
+                try:  # één mislukte trekking mag de loop niet stoppen
+                    await self.draw(row["guild_id"], row["channel_id"])
+                except Exception:
+                    log.exception("Lottery trekking mislukt in guild %s", row["guild_id"])
 
     @lottery_loop.before_loop
     async def before_lottery(self):

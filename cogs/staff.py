@@ -6,6 +6,7 @@ import discord
 from discord.ext import commands, tasks
 
 from core.utils import embed, err, fmt_duration, now, ok
+from core.guard import keep_running
 
 log = logging.getLogger("staff")
 
@@ -134,6 +135,7 @@ class Staff(commands.Cog):
 
     # ---------------- evaluation ----------------
     @tasks.loop(minutes=10)
+    @keep_running
     async def loop(self):
         for guild in self.bot.guilds:
             try:

@@ -3,6 +3,7 @@ import discord
 from discord.ext import commands, tasks
 
 from core.utils import embed, err, fmt_duration, has_dangerous_perms, hierarchy_check, now, ok, parse_duration
+from core.guard import keep_running
 
 REASON = "Sensa moderatie"
 
@@ -71,6 +72,7 @@ class ModPlus(commands.Cog):
         await self.log(ctx.guild, "Tempban", member, ctx.author, reason, f"Duur: {fmt_duration(seconds)}")
 
     @tasks.loop(seconds=60)
+    @keep_running
     async def unbanner(self):
         rows = await self.bot.db.fetchall("SELECT guild_id, user_id FROM tempbans WHERE until <= ?", now())
         for row in rows:

@@ -184,7 +184,7 @@ def _row(im: Image.Image, cards, x: int, y: int, w: int, max_width: int):
 
 def _png(im: Image.Image) -> io.BytesIO:
     buf = io.BytesIO()
-    im.convert("RGB").save(buf, "PNG", optimize=True)
+    im.convert("RGB").save(buf, "PNG", compress_level=1)
     buf.seek(0)
     return buf
 
@@ -199,68 +199,70 @@ STATE_PILL = {
 
 
 def render_blackjack(dealer, player, dealer_val: str, player_val: str, player_name: str, state: str) -> io.BytesIO:
-    """dealer/player: lijsten met (rang, symbool) of None (dichte kaart)."""
-    W, H = 720, 600
+    """Compacte tafel (760x250): dealer links, speler rechts. dealer/player: (rang, symbool) of None (dicht)."""
+    W, H, CW = 760, 250, 104
     im = _table(W, H)
     d = ImageDraw.Draw(im)
-    label, bg, fg = STATE_PILL[state]
-    _pill(d, W - 40 - int(d.textlength(label, font=font(20))) - 28, 28, label, bg, fg, 20)
+    half = W // 2
+    d.line([(half, 24), (half, H - 24)], fill=LINE, width=2)
 
-    end = _pill(d, 40, 28, "DEALER", PANEL, MUTED, 20)
-    _pill(d, end + 10, 28, str(dealer_val), LINE, TEXT, 20)
-    _row(im, dealer, 30, 74, 150, W - 60)
+    def side(x: int, title: str, value, cards, value_bg, value_fg):
+        end = _pill(d, x, 16, title, PANEL, MUTED, 16)
+        _pill(d, end + 8, 16, str(value), value_bg, value_fg, 16)
+        _row(im, cards, x - 8, 66, CW, half - 40)
 
-    y2 = 318
-    end = _pill(d, 40, y2 - 46 + 22, player_name.upper()[:18], PANEL, MUTED, 20)
+    side(24, "DEALER", dealer_val, dealer, LINE, TEXT)
     pv = int(player_val) if str(player_val).isdigit() else 0
-    _pill(d, end + 10, y2 - 46 + 22, str(player_val), RED if pv > 21 else LIME, TEXT if pv > 21 else INK, 20)
-    _row(im, player, 30, y2 + 22, 150, W - 60)
+    side(half + 24, player_name.upper()[:14], player_val, player, RED if pv > 21 else LIME, TEXT if pv > 21 else INK)
+    label, bg, fg = STATE_PILL[state]
+    f = font(14)
+    _pill(d, W - 24 - int(d.textlength(label, font=f)) - 28, 19, label, bg, fg, 14)
     return _png(im)
 
 
 def render_highlow(trail, current, bet: int, mult: float, options, state: str, fmt) -> io.BytesIO:
     """trail: eerdere kaarten (oud -> nieuw), current: huidige kaart of None (draait nog).
     options: [(label, mult, kans, uitbetaling)] voor hoger/lager."""
-    W, H = 900, 380
+    W, H = 760, 270
     im = _table(W, H)
     d = ImageDraw.Draw(im)
 
     # eerdere kaarten klein en wat donkerder
-    small = 84
-    for n, c in enumerate(trail[-5:]):
+    small = 64
+    for n, c in enumerate(trail[-4:]):
         ci = card(c, small).copy()
         dark = Image.new("RGBA", ci.size, (11, 12, 15, 120))
         dark.putalpha(ci.getchannel("A").point(lambda v: v * 0.45))
         ci.alpha_composite(dark)
-        im.alpha_composite(ci, (24 + n * 44, 150))
-    cx = 24 + max(0, min(len(trail), 5) - 1) * 44 + (small + 30 if trail else 0)
-    im.alpha_composite(card(current, 170), (max(cx, 40), 40))
+        im.alpha_composite(ci, (16 + n * 34, 112))
+    cx = 16 + max(0, min(len(trail), 4) - 1) * 34 + (small + 22 if trail else 0)
+    im.alpha_composite(card(current, 140), (max(cx, 30), 14))
 
     # rechts: wat je krijgt per keuze
-    x0 = 470
-    d.text((x0, 54), "CASH OUT NU", font=font(18), fill=MUTED, anchor="ls")
-    d.text((x0, 104), fmt(int(bet * mult)), font=font(46), fill=TEXT, anchor="ls")
-    d.text((W - 40, 104), f"x{mult:.2f}", font=font(30), fill=LIME, anchor="rs")
-    y = 134
+    x0 = 390
+    d.text((x0, 38), "CASH OUT NU", font=font(14), fill=MUTED, anchor="ls")
+    d.text((x0, 76), fmt(int(bet * mult)), font=font(34), fill=TEXT, anchor="ls")
+    d.text((W - 24, 76), f"x{mult:.2f}", font=font(24), fill=LIME, anchor="rs")
+    y = 92
     if state != "play":
         won = state == "won"
-        d.rounded_rectangle([x0, y, W - 40, y + 210], radius=18, fill=PANEL, outline=GREEN if won else RED, width=3)
-        d.text(((x0 + W - 40) / 2, y + 80), "CASHED OUT" if won else "WRONG GUESS", font=font(34), fill=GREEN if won else RED, anchor="mm")
-        d.text(((x0 + W - 40) / 2, y + 135), f"+{fmt(int(bet * mult))}" if won else f"-{fmt(bet)}", font=font(28),
+        d.rounded_rectangle([x0, y, W - 24, y + 156], radius=16, fill=PANEL, outline=GREEN if won else RED, width=3)
+        d.text(((x0 + W - 24) / 2, y + 58), "CASHED OUT" if won else "WRONG GUESS", font=font(28), fill=GREEN if won else RED, anchor="mm")
+        d.text(((x0 + W - 24) / 2, y + 104), f"+{fmt(int(bet * mult))}" if won else f"-{fmt(bet)}", font=font(22),
                fill=TEXT, anchor="mm")
         return _png(im)
     for label, m, chance, pay in options:
         ok = m > 0
-        d.rounded_rectangle([x0, y, W - 40, y + 98], radius=18, fill=PANEL, outline=LINE, width=2)
+        d.rounded_rectangle([x0, y, W - 24, y + 74], radius=14, fill=PANEL, outline=LINE, width=2)
         up = label.startswith("H")
-        d.text((x0 + 22, y + 34), label.upper(), font=font(20), fill=TEXT if ok else GREY, anchor="lm")
-        d.text((x0 + 22, y + 70), f"{chance:.0%} kans" if ok else "kan niet", font=font(18, bold=False), fill=MUTED, anchor="lm")
-        d.text((W - 62, y + 36), fmt(pay) if ok else "—", font=font(30), fill=LIME if ok else GREY, anchor="rm")
+        d.text((x0 + 18, y + 25), label.upper(), font=font(16), fill=TEXT if ok else GREY, anchor="lm")
+        d.text((x0 + 18, y + 53), f"{chance:.0%} kans" if ok else "kan niet", font=font(14, bold=False), fill=MUTED, anchor="lm")
+        d.text((W - 42, y + 27), fmt(pay) if ok else "—", font=font(24), fill=LIME if ok else GREY, anchor="rm")
         if ok:
-            tx = W - 62 - d.textlength(f"x{m:.2f}", font=font(18, bold=False))
-            d.text((W - 62, y + 72), f"x{m:.2f}", font=font(18, bold=False), fill=MUTED, anchor="rm")
-            ax, ay = tx - 16, y + 72
+            tx = W - 42 - d.textlength(f"x{m:.2f}", font=font(14, bold=False))
+            d.text((W - 42, y + 54), f"x{m:.2f}", font=font(14, bold=False), fill=MUTED, anchor="rm")
+            ax, ay = tx - 14, y + 54
             d.polygon([(ax - 7, ay + 5), (ax + 7, ay + 5), (ax, ay - 7)] if up else [(ax - 7, ay - 5), (ax + 7, ay - 5), (ax, ay + 7)],
                       fill=GREEN if up else RED)
-        y += 112
+        y += 84
     return _png(im)

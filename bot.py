@@ -6,7 +6,7 @@ import discord
 from discord.ext import commands
 from discord.ext.commands.core import _CaseInsensitiveDict
 
-from core import config
+from core import config, guard
 from core import ui
 from core.database import Database
 from core.utils import Blacklisted, Restricted, UserError, all_prefixes, err, game_prefix
@@ -42,6 +42,7 @@ COGS = [
     "cogs.lastfm",
     "cogs.media",
     "cogs.mimic",
+    "cogs.slash",  # als laatste: maakt van alle commands hierboven ook /-commands
 ]
 
 
@@ -76,6 +77,7 @@ class Bot(commands.Bot):
         self.dashboard = None
 
     async def setup_hook(self):
+        guard.install(self)  # knoppen en /-commands met een fout geven een nette melding
         await self.db.connect()
         for cog in COGS:
             await self.load_extension(cog)

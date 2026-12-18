@@ -38,6 +38,12 @@ CATEGORY_NAMES = {
 }
 
 
+
+def latency_ms(bot) -> str:
+    """Latency in ms; vlak na het opstarten is die nog onbekend (NaN)."""
+    lat = bot.latency
+    return "onbekend" if lat != lat or lat == float("inf") else f"{round(lat * 1000)}ms"
+
 class HelpSelect(discord.ui.Select):
     def __init__(self, bot: commands.Bot, prefix: str, author_id: int, cogs: list[str], placeholder: str = "Kies een categorie…"):
         self.bot = bot
@@ -138,7 +144,7 @@ class Core(commands.Cog):
     @commands.command()
     async def ping(self, ctx):
         """Toon de latency van de bot."""
-        await ctx.send(embed=embed(f"🏓 **{round(self.bot.latency * 1000)}ms**"))
+        await ctx.send(embed=embed(f"🏓 **{latency_ms(self.bot)}**"))
 
     @commands.group(invoke_without_command=True, aliases=["prefixes"])
     @commands.guild_only()
@@ -232,7 +238,7 @@ class Core(commands.Cog):
         e.add_field(name="Gebruikers", value=sum(g.member_count or 0 for g in self.bot.guilds))
         e.add_field(name="Uptime", value=f"<t:{int(self.started)}:R>")
         e.add_field(name="Commands", value=len(self.bot.commands))
-        e.add_field(name="Latency", value=f"{round(self.bot.latency * 1000)}ms")
+        e.add_field(name="Latency", value=latency_ms(self.bot))
         e.add_field(name="discord.py", value=discord.__version__)
         e.set_thumbnail(url=self.bot.user.display_avatar.url)
         await ctx.send(embed=e)

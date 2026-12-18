@@ -152,7 +152,7 @@ class AIChat(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.client = anthropic.AsyncAnthropic(api_key=config.ANTHROPIC_API_KEY) if config.ANTHROPIC_API_KEY else None
+        self.client = anthropic.AsyncAnthropic(api_key=config.ANTHROPIC_API_KEY, timeout=60, max_retries=2) if config.ANTHROPIC_API_KEY else None
         self.history: dict[int, deque] = defaultdict(lambda: deque(maxlen=TRANSCRIPT_LINES))
         self.observed: dict[int, deque] = defaultdict(lambda: deque(maxlen=150))
         self.usage: dict[int, deque] = defaultdict(deque)  # tijdstippen van AI-calls per server

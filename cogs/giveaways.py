@@ -9,6 +9,7 @@ import discord
 from discord.ext import commands, tasks
 
 from core.utils import embed, err, now, ok, parse_duration
+from core.guard import keep_running
 
 EMOJI = "🎉"
 log = logging.getLogger("giveaways")
@@ -106,6 +107,7 @@ class Giveaways(commands.Cog):
 
     # ---------------- core ----------------
     @tasks.loop(seconds=15)
+    @keep_running
     async def checker(self):
         t = now()
         for row in await self.bot.db.fetchall("SELECT * FROM giveaways WHERE ended=0 AND ends_at<=?", t + LOOKAHEAD):

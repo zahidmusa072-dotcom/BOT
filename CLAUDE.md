@@ -6,7 +6,9 @@ Draait 24/7 op een Oracle Cloud-server (Ubuntu 24.04) als systemd-service `sensa
 ## Opbouw
 - `sensa/bot.py`: start de bot met de instellingen uit `sensa/.env` en de database `data/sensa.db`.
 - `bot.py`: de bot zelf, met de lijst `COGS` (elke cog wordt geladen bij de start).
-- `cogs/*.py`: alle commands, per onderdeel (games, casino, voicemaster, setup, moderation, ...). Een nieuwe cog moet ook in `COGS` in `bot.py`.
+- `cogs/*.py`: alle commands, per onderdeel (games, casino, voicemaster, setup, moderation, ...). Een nieuwe cog moet ook in `COGS` in `bot.py` (vóór `cogs.slash`).
+- `cogs/slash.py`: maakt van elk prefix-command automatisch ook een /-command (per cog een groep, bv. `/games cf`). Nieuwe commands krijgen dus vanzelf een /-versie; staat een cog nog niet in `GROUP_NAMES`, dan wordt de groepsnaam de cognaam. Max 25 subcommands per groep (anders komt er een groep `naam2`).
+- `core/guard.py`: vangnetten. Gebruik `@keep_running` onder elke `@tasks.loop`, en `ActiveSet` voor "heeft al een open spel".
 - `core/`: database (`database.py`, met `DEFAULT_SETTINGS` per server), config, helpers (`utils.py`: `ok()`, `err()`, `embed()`), kaarten (`cards.py`).
 - `assets/`: fonts en eigen emoji (getekend door `tools/make_animations.py`).
 - Tekst in de bot is Nederlands. Spellen gebruiken Components V2 (`discord.ui.LayoutView`, `Container`, `TextDisplay`).
