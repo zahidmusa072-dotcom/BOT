@@ -2,10 +2,11 @@
 import discord
 from discord.ext import commands, tasks
 
+from core import config
 from core.utils import embed, err, fmt_duration, has_dangerous_perms, hierarchy_check, now, ok, parse_duration
 from core.guard import keep_running
 
-REASON = "Sensa moderatie"
+REASON = f"{config.BOT_NAME} moderatie"
 
 
 class ConfirmView(discord.ui.View):

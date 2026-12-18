@@ -7,6 +7,7 @@ import random
 import discord
 from discord.ext import commands
 
+from core import config
 from core.utils import embed, err, now, ok
 
 try:
@@ -85,7 +86,7 @@ def render_rank(name: str, avatar: bytes | None, level: int, rank: int, cur: int
         d.rounded_rectangle([x0, by, x0 + max(bh, int((x1 - x0) * frac)), by + bh], radius=bh // 2, fill=LIME)
 
     d.text((x0, 214 * S), f"{total:,} xp totaal  ·  {messages:,} berichten", font=_font(16 * S, bold=False), fill=MUTED, anchor="lm")
-    d.text((x1, 214 * S), "Sensa", font=_font(16 * S), fill=BORDER, anchor="rm")
+    d.text((x1, 214 * S), config.BOT_NAME, font=_font(16 * S), fill=BORDER, anchor="rm")
 
     img = img.resize((W, H), Image.LANCZOS)
     buf = io.BytesIO()
