@@ -17,6 +17,7 @@ import discord
 from discord.ext import commands
 
 from core import config
+from core.guard import ActiveSet
 from core.utils import now
 
 try:
@@ -152,6 +153,9 @@ BET_ALIASES = {
 }
 
 
+MAX_NUMBERS = 3  # zoveel getallen mag je tegelijk kiezen bij roulette
+
+
 def parse_choice(text: str):
     """Geeft (label, uitbetaling, check) of None."""
     t = text.strip().lower()
@@ -161,6 +165,13 @@ def parse_choice(text: str):
     if t.isdigit() and 1 <= int(t) <= 36:
         n = int(t)
         return (f"Number {n}", 36, lambda x, n=n: x == n)
+    # meerdere getallen (max 3): roulette all 20 12 11 -> de inzet wordt verdeeld, winst 36x op dat deel
+    parts = t.replace(",", " ").split()
+    if 2 <= len(parts) <= MAX_NUMBERS and all(p.isdigit() and 0 <= int(p) <= 36 for p in parts):
+        nums = tuple(dict.fromkeys(int(p) for p in parts))  # dubbele weg, volgorde houden
+        if len(nums) == 1:
+            return parse_choice(str(nums[0])) if nums[0] else SIMPLE_BETS.get("green")
+        return (f"Numbers {', '.join(map(str, nums))}", 36 // len(nums), lambda x, nums=nums: x in nums)
     return None
 
 
@@ -325,35 +336,34 @@ def render_spin(win: int) -> bytes:
 
 
 def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, result: int, balance: int, history: list[int]) -> io.BytesIO:
-    S = 2  # supersampling voor zachte randen (alleen het paneel; het wiel komt uit de cache)
-    PW, H = 480, 560
+    """Compacte uitslag (760x300): het wiel links, rechts het getal, de bedragen en de laatste spins."""
+    S = 2  # supersampling voor zachte randen
+    W, H, WH = 760, 300, 300
+    PW = W - WH
     panel = Image.new("RGB", (PW * S, H * S), INK)
     d = ImageDraw.Draw(panel)
     hub = {"red": RED, "black": CHIP, "green": GREEN}[color_of(win)]
+    x0, x1 = 6 * S, (PW - 22) * S
 
-    x0, x1 = 4 * S, (PW - 40) * S
-    y = 40 * S
-    d.rounded_rectangle([x0, y, x0 + 30 * S, y + 30 * S], radius=9 * S, fill=LIME)
-    d.text((x0 + 15 * S, y + 15 * S), "S", font=_font(18 * S), fill=INK, anchor="mm")
-    d.text((x0 + 40 * S, y + 15 * S), "Roulette", font=_font(20 * S), fill=TEXT, anchor="lm")
-    name = player if len(player) <= 18 else player[:17] + "…"
-    d.text((x1, y + 15 * S), name, font=_font(15 * S), fill=TEXT, anchor="rm")
-
-    y = 100 * S
-    d.rounded_rectangle([x0, y, x0 + 92 * S, y + 92 * S], radius=22 * S, fill=hub)
-    d.text((x0 + 46 * S, y + 46 * S), str(win), font=_font(50 * S), fill=(255, 255, 255), anchor="mm")
-    d.text((x0 + 110 * S, y + 30 * S), f"{color_of(win).capitalize()} {win}", font=_font(34 * S), fill=TEXT, anchor="lm")
+    # getal + naam
+    y = 22 * S
+    d.rounded_rectangle([x0, y, x0 + 70 * S, y + 70 * S], radius=18 * S, fill=hub)
+    d.text((x0 + 35 * S, y + 35 * S), str(win), font=_font(38 * S), fill=(255, 255, 255), anchor="mm")
+    d.text((x0 + 86 * S, y + 22 * S), f"{color_of(win).capitalize()} {win}", font=_font(26 * S), fill=TEXT, anchor="lm")
     props = []
     if win:
         props.append("Even" if win % 2 == 0 else "Odd")
         props.append(["1st", "2nd", "3rd"][(win - 1) // 12] + " dozen")
         props.append("1–18" if win <= 18 else "19–36")
-    d.text((x0 + 110 * S, y + 66 * S), " · ".join(props) or "House number", font=_font(15 * S, bold=False), fill=MUTED, anchor="lm")
+    d.text((x0 + 86 * S, y + 52 * S), " · ".join(props) or "House number", font=_font(13 * S, bold=False), fill=MUTED, anchor="lm")
+    name = player if len(player) <= 16 else player[:15] + "…"
+    d.text((x1, y + 22 * S), name, font=_font(13 * S), fill=MUTED, anchor="rm")
 
-    y = 250 * S
-    d.rounded_rectangle([x0, y, x1, y + 150 * S], radius=16 * S, fill=PANEL, outline=BORDER, width=S)
-    small, mid = _font(15 * S, bold=False), _font(15 * S)
-    px0, px1 = x0 + 20 * S, x1 - 20 * S
+    # bedragen
+    y = 110 * S
+    d.rounded_rectangle([x0, y, x1, y + 110 * S], radius=14 * S, fill=PANEL, outline=BORDER, width=S)
+    small, mid = _font(13 * S, bold=False), _font(14 * S)
+    px0, px1 = x0 + 16 * S, x1 - 16 * S
 
     def amount(right: float, cy_: float, text: str, font, color, note_w: float):
         tw = d.textlength(text, font=font)
@@ -362,33 +372,35 @@ def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, 
         icon = _cash_icon(size)
         panel.paste(icon, (int(right - tw - 6 * S - size), int(cy_ - size / 2)), icon)
 
-    d.text((px0, y + 30 * S), "Bet", font=small, fill=MUTED, anchor="lm")
+    d.text((px0, y + 22 * S), "Bet", font=small, fill=MUTED, anchor="lm")
     chip = f"{bet_label} · {mult}x"
-    cw = d.textlength(chip, font=_font(12 * S)) + 18 * S
-    d.rounded_rectangle([px1 - cw, y + 19 * S, px1, y + 41 * S], radius=11 * S, fill=CHIP)
-    d.text((px1 - cw / 2, y + 30 * S), chip, font=_font(12 * S), fill=TEXT, anchor="mm")
-    amount(px1 - cw - 8 * S, y + 30 * S, fmt(bet), mid, TEXT, 20 * S)
-    d.line([(px0, y + 54 * S), (px1, y + 54 * S)], fill=BORDER, width=S)
-    d.text((px0, y + 84 * S), "Result", font=small, fill=MUTED, anchor="lm")
+    if len(chip) > 26:
+        chip = chip[:25] + "…"
+    cw = d.textlength(chip, font=_font(11 * S)) + 16 * S
+    d.rounded_rectangle([px1 - cw, y + 12 * S, px1, y + 32 * S], radius=10 * S, fill=CHIP)
+    d.text((px1 - cw / 2, y + 22 * S), chip, font=_font(11 * S), fill=TEXT, anchor="mm")
+    amount(px1 - cw - 8 * S, y + 22 * S, fmt(bet), mid, TEXT, 16 * S)
+    d.text((px0, y + 56 * S), "Result", font=small, fill=MUTED, anchor="lm")
     res_txt = f"+{fmt(result)}" if result > 0 else f"−{fmt(-result)}"
-    amount(px1, y + 84 * S, res_txt, _font(26 * S), LIME if result > 0 else RED_LIGHT, 26 * S)
-    d.text((px0, y + 124 * S), "Balance", font=small, fill=MUTED, anchor="lm")
-    amount(px1, y + 124 * S, fmt(balance), mid, TEXT, 18 * S)
+    amount(px1, y + 56 * S, res_txt, _font(20 * S), LIME if result > 0 else RED_LIGHT, 20 * S)
+    d.text((px0, y + 88 * S), "Balance", font=small, fill=MUTED, anchor="lm")
+    amount(px1, y + 88 * S, fmt(balance), mid, TEXT, 15 * S)
 
-    y = 446 * S
-    d.text((x0, y), "LAST SPINS", font=_font(12 * S), fill=MUTED, anchor="lt")
-    y += 24 * S
+    # laatste spins
+    y = 238 * S
     for i, num in enumerate(history[:8]):
-        bx = x0 + i * 48 * S
+        bx = x0 + i * 52 * S
+        if bx + 44 * S > x1:
+            break
         c = {"red": RED, "black": CHIP, "green": GREEN}[color_of(num)]
         if i == 0:
             d.rounded_rectangle([bx - 2 * S, y - 2 * S, bx + 42 * S, y + 42 * S], radius=12 * S, fill=LIME)
         d.rounded_rectangle([bx, y, bx + 40 * S, y + 40 * S], radius=10 * S, fill=c)
-        d.text((bx + 20 * S, y + 20 * S), str(num), font=_font(15 * S), fill=(255, 255, 255), anchor="mm")
+        d.text((bx + 20 * S, y + 20 * S), str(num), font=_font(14 * S), fill=(255, 255, 255), anchor="mm")
 
-    img = Image.new("RGB", (1040, H), INK)
-    img.paste(_wheel(win), (0, 0))
-    img.paste(panel.resize((PW, H), Image.LANCZOS), (560, 0))
+    img = Image.new("RGB", (W, H), INK)
+    img.paste(_wheel(win).resize((WH - 20, WH - 20), Image.LANCZOS), (10, 10))
+    img.paste(panel.resize((PW, H), Image.LANCZOS), (WH, 0))
     buf = io.BytesIO()
     img.save(buf, "PNG", compress_level=1)
     buf.seek(0)
@@ -679,7 +691,7 @@ class Games(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.active_mines: set[tuple[int, int]] = set()
+        self.active_mines = ActiveSet(MINES_TIMEOUT + 300)  # vergeet een vastgelopen spel vanzelf
         self.history: dict[int, list[int]] = {}
         self.claim_locks: dict[int, asyncio.Lock] = {}
         self.cash_emoji = config.CASH_EMOJI or FALLBACK_EMOJI
@@ -857,7 +869,7 @@ class Games(commands.Cog):
         picked = parse_choice(choice)
         if picked is None:
             return await self.say(
-                ctx, "Pick `red`, `black`, `green`, `even`, `odd`, `low`, `high`, `1st`, `2nd`, `3rd` or a number 1–36."
+                ctx, "Pick `red`, `black`, `green`, `even`, `odd`, `low`, `high`, `1st`, `2nd`, `3rd`, a number 1–36 or up to 3 numbers (`20 12 11`)."
             )
         if not await self.charge(ctx, amount, interaction):
             return
@@ -898,14 +910,15 @@ class Games(commands.Cog):
     @commands.command(name="roulette", aliases=["rou"])
     @commands.cooldown(1, 1, commands.BucketType.user)
     async def roulette(self, ctx, amount: str, *, choice: str):
-        """Speel roulette. Voorbeeld: roulette 10k red
+        """Speel roulette. Voorbeeld: roulette 10k red of roulette all 20 12 11
 
         Inzetten: red/black/even/odd/low (1–18)/high (19–36) betalen 2x,
         1st/2nd/3rd (dozen) 3x, een getal 1–36 of green (0) 36x.
+        Tot 3 getallen tegelijk: je inzet wordt verdeeld (2 getallen 18x, 3 getallen 12x).
         Daarna speel je verder met Spin again of Double."""
         if parse_choice(choice) is None:
             return await self.say(
-                ctx, "Pick `red`, `black`, `green`, `even`, `odd`, `low`, `high`, `1st`, `2nd`, `3rd` or a number 1–36."
+                ctx, "Pick `red`, `black`, `green`, `even`, `odd`, `low`, `high`, `1st`, `2nd`, `3rd`, a number 1–36 or up to 3 numbers (`20 12 11`)."
             )
         bet = parse_bet(amount, await self.get_balance(ctx.guild.id, ctx.author.id))
         if bet is None:

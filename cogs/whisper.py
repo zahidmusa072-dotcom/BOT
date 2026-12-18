@@ -112,7 +112,7 @@ class Whisper(commands.Cog):
             form = aiohttp.FormData()
             form.add_field("file", data, filename=attachment.filename or "voice.ogg", content_type=attachment.content_type or "audio/ogg")
             form.add_field("model", "whisper-1")
-            async with aiohttp.ClientSession(trust_env=True) as s:
+            async with aiohttp.ClientSession(trust_env=True, timeout=aiohttp.ClientTimeout(total=120)) as s:
                 async with s.post(
                     "https://api.openai.com/v1/audio/transcriptions",
                     data=form,

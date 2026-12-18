@@ -5,6 +5,7 @@ import discord
 from discord.ext import commands, tasks
 
 from core.utils import embed, err, ok
+from core.guard import keep_running
 
 STICKY_DELAY = 4  # zo lang wacht de bot na het laatste bericht voor hij de sticky opnieuw onderaan zet
 COUNTER_KINDS = {"members": "Members", "humans": "Humans", "bots": "Bots", "boosts": "Boosts"}
@@ -285,6 +286,7 @@ class ServerTools(commands.Cog):
         await ctx.send(embed=ok("Teller verwijderd."))
 
     @tasks.loop(minutes=10)  # Discord staat maar 2 naamswijzigingen per 10 minuten per kanaal toe
+    @keep_running
     async def counter_loop(self):
         for guild in self.bot.guilds:
             data = await self.bot.db.get(guild.id)

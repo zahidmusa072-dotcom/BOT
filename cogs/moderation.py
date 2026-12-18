@@ -7,6 +7,7 @@ from discord.ext import commands, tasks
 
 from core.confirm import confirm
 from core.utils import can_act_on, embed, err, fmt_duration, hierarchy_check, now, ok, parse_duration
+from core.guard import keep_running
 
 
 
@@ -237,6 +238,7 @@ class Moderation(commands.Cog):
         await self.modlog(ctx.guild, "Unmute", member, ctx.author, reason)
 
     @tasks.loop(seconds=30)
+    @keep_running
     async def unmuter(self):
         rows = await self.bot.db.fetchall("SELECT guild_id, user_id FROM mutes WHERE until > 0 AND until <= ?", now())
         for row in rows:
