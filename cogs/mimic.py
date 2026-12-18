@@ -17,7 +17,8 @@ from core.utils import embed, err, ok
 WEBHOOK_NAME = f"{config.BOT_NAME} Mimic"
 OLD_WEBHOOK_NAMES = ("Sensa Mimic",)
 DEFAULT_MINUTES = 5
-MAX_MINUTES = 15
+MAX_MINUTES = 15  # voor admins, de eigenaar en de antinuke admins/whitelist
+MEMBER_MINUTES = 1  # voor alle andere leden
 
 
 class Mimic(commands.Cog):
@@ -78,6 +79,13 @@ class Mimic(commands.Cog):
         except discord.HTTPException:
             pass
 
+    async def trusted(self, member: discord.Member) -> bool:
+        """Admins, de eigenaar en de antinuke admins/whitelist mogen langer shapeshiften."""
+        if member.id == member.guild.owner_id or member.id in config.OWNER_IDS or member.guild_permissions.administrator:
+            return True
+        an = (await self.bot.db.get(member.guild.id))["antinuke"]
+        return member.id in an["admins"] or member.id in an["whitelist"]
+
     def check_target(self, ctx, target: discord.Member) -> str | None:
         if target.id == self.bot.user.id:
             return "Mij nadoen? Nice try."
@@ -101,7 +109,8 @@ class Mimic(commands.Cog):
 
     @commands.group(aliases=["ego", "shift", "morph"], invoke_without_command=True)
     async def shapeshift(self, ctx, member: discord.Member = None, minutes: int = DEFAULT_MINUTES):
-        """Word iemand anders: alles wat je in dit kanaal typt komt als die persoon. `.shapeshift off` om te stoppen."""
+        """Word iemand anders: alles wat je in dit kanaal typt komt als die persoon. `.shapeshift off` om te stoppen.
+        Iedereen mag 1 minuut; admins en de antinuke admins/whitelist tot 15 minuten."""
         key = (ctx.guild.id, ctx.author.id)
         if member is None:
             active = self.shifts.get(key)
@@ -112,11 +121,13 @@ class Mimic(commands.Cog):
             return await ctx.send(embed=err("Jezelf nadoen? Je bent al jij."))
         if problem := self.check_target(ctx, member):
             return await ctx.send(embed=err(problem))
-        minutes = max(1, min(MAX_MINUTES, minutes))
+        limit = MAX_MINUTES if await self.trusted(ctx.author) else MEMBER_MINUTES
+        minutes = max(1, min(limit, minutes))
         self.shifts[key] = (member.id, ctx.channel.id, time.time() + minutes * 60)
         await ctx.send(embed=ok(
             f"🪞 Je bent nu **{member.display_name}** in dit kanaal, {minutes} min lang. "
             f"Stoppen: `{ctx.clean_prefix}shapeshift off`"
+            + ("" if limit == MAX_MINUTES else "\n-# Leden mogen 1 minuut; langer kan alleen voor admins en de antinuke whitelist.")
         ), delete_after=8)
         await self.log(ctx.guild, ctx.author, member, f"Shapeshift gestart in {ctx.channel.mention} ({minutes} min)", "Shapeshift")
 
