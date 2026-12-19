@@ -124,7 +124,7 @@ class SlotsView(CasinoView):
         em = self.games.a
         box = discord.ui.Container(accent_colour=C_GREEN if mult >= 1 else C_RED)
         box.add_item(discord.ui.TextDisplay(f"## Slots\n-# {ctx.author.display_name} · bet {e} {fmt(bet)}"))
-        box.add_item(discord.ui.TextDisplay(f"# {em(a)}  {em(b)}  {em(c)}"))
+        box.add_item(discord.ui.TextDisplay(f"# ┃ {em(a)} ┃ {em(b)} ┃ {em(c)} ┃"))
         if mult >= 1:
             what = "Three of a kind" if a == b == c else "A pair"
             result = f"{what}! **x{mult:g}** and you won {self.games.a('cashwin')} **{fmt(won)}**"
@@ -211,7 +211,7 @@ class BlackjackView(CasinoView):
         else:  # de tweede kaart van de dealer ligt nog dicht
             dealer_val = "?"
         result = {
-            "play": "Hit for another card, stand to let the dealer play.",
+            "play": "-# Hit or stand · blackjack pays 3:2 · dealer stands on 17",
             "win": f"You win {win} **{fmt(self.payout)}**!",
             "blackjack": f"Blackjack! You win {win} **{fmt(self.payout)}** (3:2)",
             "push": f"Push. You get your {e} **{fmt(self.bet)}** back.",
@@ -225,10 +225,6 @@ class BlackjackView(CasinoView):
             f"## Blackjack\n-# {self.ctx.author.display_name} · bet {e} {fmt(self.bet)}{' (doubled)' if self.doubled else ''}"
         ))
         box.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://blackjack.png")))
-        box.add_item(discord.ui.TextDisplay(
-            f"**Dealer** {dealer_val}   ·   **{self.ctx.author.display_name}** {hand_value(self.player)}"
-        ))
-        box.add_item(discord.ui.Separator())
         box.add_item(discord.ui.TextDisplay(result))
         if done:
             box.add_item(discord.ui.ActionRow(self.button("Play again", emoji="🃏", callback=self.again)))
@@ -239,7 +235,6 @@ class BlackjackView(CasinoView):
                 self.button("Stand", discord.ButtonStyle.success, callback=self.stand),
                 self.button("Double", emoji=self.games.cash_partial(), disabled=not can_double, callback=self.double),
             ))
-        box.add_item(discord.ui.TextDisplay("-# Blackjack pays 3:2 · dealer stands on 17"))
         self.add_item(box)
 
     async def finish(self, interaction):
@@ -377,21 +372,13 @@ class HighLowView(CasinoView):
         box.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://highlow.png")))
         if self.state == "play":
             (_, hi, hp, hpay), (_, lo, lp, lpay) = self.options()
-            per = []
-            if hi:
-                per.append(f"⬆️ Higher: {e} **{fmt(hpay)}** (x{hi:.2f}, {hp:.0%} kans)")
-            if lo:
-                per.append(f"⬇️ Lower: {e} **{fmt(lpay)}** (x{lo:.2f}, {lp:.0%} kans)")
-            box.add_item(discord.ui.TextDisplay(
-                f"Nu: x{self.mult:.2f} · Cash out {e} **{fmt(self.payout)}**\n" + "\n".join(per)
-            ))
             box.add_item(discord.ui.ActionRow(
                 self.button(f"Higher · {fmt(hpay)}" if hi else "Higher", discord.ButtonStyle.primary, "⬆️", disabled=not hi, callback=self.higher),
                 self.button(f"Lower · {fmt(lpay)}" if lo else "Lower", discord.ButtonStyle.primary, "⬇️", disabled=not lo, callback=self.lower),
                 self.button(f"Cash out {fmt(self.payout)}", discord.ButtonStyle.success, self.games.cash_partial(),
                             disabled=self.streak == 0, callback=self.cash_out),
             ))
-            box.add_item(discord.ui.TextDisplay("-# Guess if the next card is higher or lower. A is low, K is high, equal loses."))
+            box.add_item(discord.ui.TextDisplay("-# A is low, K is high, equal loses."))
         else:
             text = (
                 f"Paid out {self.games.a('cashwin')} **{fmt(self.payout)}** after {self.streak} right."
@@ -527,7 +514,7 @@ class Casino(commands.Cog):
             head = f"## Slots\n-# {ctx.author.display_name} · bet {g.cash_emoji} {fmt(bet)}"
             for stopped in range(3):
                 shown = [g.a(r) for r in reels[:stopped]] + [spin] * (3 - stopped)
-                await stage.show(TextView(f"{head}\n# {'  '.join(shown)}\nSpinning..."))
+                await stage.show(TextView(f"{head}\n# ┃ {' ┃ '.join(shown)} ┃\nSpinning..."))
                 await stage.wait(REEL_SECONDS)
         await stage.show(SlotsView(self, ctx, bet, reels, mult))
 

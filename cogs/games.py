@@ -16,7 +16,7 @@ import re
 import discord
 from discord.ext import commands
 
-from core import config
+from core import cards, config
 from core.guard import ActiveSet
 from core.utils import now
 
@@ -70,19 +70,19 @@ STATIC_EMOJI = {  # stilstaand: de slots-symbolen en de mijn
 COIN_SECONDS = 1.3  # zo lang draait de munt voor de uitslag komt
 
 # Sensa kleuren
-INK = (11, 12, 15)
-PANEL = (18, 19, 24)
+INK = (10, 13, 22)
+PANEL = (17, 24, 40)
 BORDER = (30, 32, 38)
 BORDER_2 = (42, 45, 53)
 TEXT = (236, 237, 239)
 MUTED = (163, 166, 175)
-LIME = (198, 243, 107)
+LIME = (0, 255, 159)  # mint (nieuwe spelstijl)
 RED = (229, 72, 77)
 RED_LIGHT = (255, 138, 141)
 BLACK = (30, 31, 37)
 CHIP = (42, 44, 51)
 GREEN = (31, 169, 104)
-C_LIME = 0xC6F36B
+C_LIME = 0x00FF9F
 C_RED = 0xE5484D
 C_GREEN = 0x248046
 
@@ -336,73 +336,67 @@ def render_spin(win: int) -> bytes:
 
 
 def render_roulette(win: int, player: str, bet_label: str, mult: int, bet: int, result: int, balance: int, history: list[int]) -> io.BytesIO:
-    """Compacte uitslag (760x300): het wiel links, rechts het getal, de bedragen en de laatste spins."""
-    S = 2  # supersampling voor zachte randen
-    W, H, WH = 760, 300, 300
-    PW = W - WH
-    panel = Image.new("RGB", (PW * S, H * S), INK)
-    d = ImageDraw.Draw(panel)
-    hub = {"red": RED, "black": CHIP, "green": GREEN}[color_of(win)]
-    x0, x1 = 6 * S, (PW - 22) * S
+    """Compacte uitslag (640x200): een strook met de buren op het wiel en het winnende getal in het midden,
+    daaronder de uitslag en drie vakjes met inzet, resultaat en saldo."""
+    W, H = 640, 200
+    img = cards._table(W, H)
+    d = ImageDraw.Draw(img)
+    fills = {"red": (240, 72, 90), "black": (34, 42, 62), "green": (24, 170, 110)}
 
-    # getal + naam
-    y = 22 * S
-    d.rounded_rectangle([x0, y, x0 + 70 * S, y + 70 * S], radius=18 * S, fill=hub)
-    d.text((x0 + 35 * S, y + 35 * S), str(win), font=_font(38 * S), fill=(255, 255, 255), anchor="mm")
-    d.text((x0 + 86 * S, y + 22 * S), f"{color_of(win).capitalize()} {win}", font=_font(26 * S), fill=TEXT, anchor="lm")
+    # strook: 4 buren links, het winnende getal, 4 buren rechts (volgorde van het wiel)
+    i = WHEEL.index(win)
+    cell, gap, big = 50, 8, 64
+    total = 8 * cell + big + 8 * gap
+    x = (W - total) // 2
+    cy = 50
+    for off in range(-4, 5):
+        num = WHEEL[(i + off) % len(WHEEL)]
+        size = big if off == 0 else cell
+        box = [x, cy - size // 2, x + size, cy + size // 2]
+        col = fills[color_of(num)]
+        if off:  # buren vervagen naar de rand
+            fade = 1 - abs(off) * 0.17
+            col = tuple(round(cards.BG_TOP[k] + (col[k] - cards.BG_TOP[k]) * fade) for k in range(3))
+            d.rounded_rectangle(box, radius=12, fill=col)
+            d.text((x + size / 2, cy), str(num), font=_font(18), fill=tuple(round(255 * (0.45 + fade * 0.5)) for _ in range(3)), anchor="mm")
+        else:
+            d.rounded_rectangle([box[0] - 4, box[1] - 4, box[2] + 4, box[3] + 4], radius=18, fill=cards.MINT)
+            d.rounded_rectangle(box, radius=14, fill=col)
+            d.text((x + size / 2, cy), str(num), font=_font(30), fill=(255, 255, 255), anchor="mm")
+            d.polygon([(x + size / 2 - 8, 5), (x + size / 2 + 8, 5), (x + size / 2, 15)], fill=cards.MINT)
+        x += size + gap
+
+    # uitslag + laatste spins
+    y = 110
+    d.text((20, y), f"{color_of(win).capitalize()} {win}", font=_font(22), fill=cards.TEXT, anchor="lm")
     props = []
     if win:
-        props.append("Even" if win % 2 == 0 else "Odd")
-        props.append(["1st", "2nd", "3rd"][(win - 1) // 12] + " dozen")
-        props.append("1–18" if win <= 18 else "19–36")
-    d.text((x0 + 86 * S, y + 52 * S), " · ".join(props) or "House number", font=_font(13 * S, bold=False), fill=MUTED, anchor="lm")
-    name = player if len(player) <= 16 else player[:15] + "…"
-    d.text((x1, y + 22 * S), name, font=_font(13 * S), fill=MUTED, anchor="rm")
+        props += ["Even" if win % 2 == 0 else "Odd", ["1st", "2nd", "3rd"][(win - 1) // 12] + " dozen", "1–18" if win <= 18 else "19–36"]
+    tw = d.textlength(f"{color_of(win).capitalize()} {win}", font=_font(22))
+    d.text((30 + tw, y + 2), " · ".join(props) or "House number", font=_font(12, bold=False), fill=cards.MUTED, anchor="lm")
+    hx = W - 20
+    for num in reversed(history[:7]):
+        d.rounded_rectangle([hx - 24, y - 12, hx, y + 12], radius=7, fill=fills[color_of(num)])
+        d.text((hx - 12, y), str(num), font=_font(11), fill=(255, 255, 255), anchor="mm")
+        hx -= 29
 
-    # bedragen
-    y = 110 * S
-    d.rounded_rectangle([x0, y, x1, y + 110 * S], radius=14 * S, fill=PANEL, outline=BORDER, width=S)
-    small, mid = _font(13 * S, bold=False), _font(14 * S)
-    px0, px1 = x0 + 16 * S, x1 - 16 * S
+    # drie vakjes
+    def box(x0: int, x1: int, title: str, value: str, color, chip: str | None = None):
+        d.rounded_rectangle([x0, 134, x1, 186], radius=12, fill=cards.PANEL, outline=cards.LINE, width=2)
+        d.text((x0 + 14, 149), title, font=_font(10), fill=cards.MUTED, anchor="lm")
+        if chip:
+            d.text((x1 - 14, 149), chip, font=_font(10), fill=cards.MINT, anchor="rm")
+        icon = _cash_icon(24)
+        img.paste(icon, (x0 + 11, 158), icon)
+        d.text((x0 + 40, 170), value, font=_font(16), fill=color, anchor="lm")
 
-    def amount(right: float, cy_: float, text: str, font, color, note_w: float):
-        tw = d.textlength(text, font=font)
-        d.text((right, cy_), text, font=font, fill=color, anchor="rm")
-        size = int(note_w * 1.6)
-        icon = _cash_icon(size)
-        panel.paste(icon, (int(right - tw - 6 * S - size), int(cy_ - size / 2)), icon)
-
-    d.text((px0, y + 22 * S), "Bet", font=small, fill=MUTED, anchor="lm")
     chip = f"{bet_label} · {mult}x"
-    if len(chip) > 26:
-        chip = chip[:25] + "…"
-    cw = d.textlength(chip, font=_font(11 * S)) + 16 * S
-    d.rounded_rectangle([px1 - cw, y + 12 * S, px1, y + 32 * S], radius=10 * S, fill=CHIP)
-    d.text((px1 - cw / 2, y + 22 * S), chip, font=_font(11 * S), fill=TEXT, anchor="mm")
-    amount(px1 - cw - 8 * S, y + 22 * S, fmt(bet), mid, TEXT, 16 * S)
-    d.text((px0, y + 56 * S), "Result", font=small, fill=MUTED, anchor="lm")
-    res_txt = f"+{fmt(result)}" if result > 0 else f"−{fmt(-result)}"
-    amount(px1, y + 56 * S, res_txt, _font(20 * S), LIME if result > 0 else RED_LIGHT, 20 * S)
-    d.text((px0, y + 88 * S), "Balance", font=small, fill=MUTED, anchor="lm")
-    amount(px1, y + 88 * S, fmt(balance), mid, TEXT, 15 * S)
-
-    # laatste spins
-    y = 238 * S
-    for i, num in enumerate(history[:8]):
-        bx = x0 + i * 52 * S
-        if bx + 44 * S > x1:
-            break
-        c = {"red": RED, "black": CHIP, "green": GREEN}[color_of(num)]
-        if i == 0:
-            d.rounded_rectangle([bx - 2 * S, y - 2 * S, bx + 42 * S, y + 42 * S], radius=12 * S, fill=LIME)
-        d.rounded_rectangle([bx, y, bx + 40 * S, y + 40 * S], radius=10 * S, fill=c)
-        d.text((bx + 20 * S, y + 20 * S), str(num), font=_font(14 * S), fill=(255, 255, 255), anchor="mm")
-
-    img = Image.new("RGB", (W, H), INK)
-    img.paste(_wheel(win).resize((WH - 20, WH - 20), Image.LANCZOS), (10, 10))
-    img.paste(panel.resize((PW, H), Image.LANCZOS), (WH, 0))
+    box(20, 222, "BET", fmt(bet), cards.TEXT, chip if len(chip) <= 26 else chip[:25] + "…")
+    box(230, 420, "RESULT", f"+{fmt(result)}" if result > 0 else f"−{fmt(-result)}", cards.MINT if result > 0 else RED_LIGHT)
+    name = player if len(player) <= 12 else player[:11] + "…"
+    box(428, 620, "BALANCE", fmt(balance), cards.TEXT, name)
     buf = io.BytesIO()
-    img.save(buf, "PNG", compress_level=1)
+    img.convert("RGB").save(buf, "PNG", compress_level=1)
     buf.seek(0)
     return buf
 
