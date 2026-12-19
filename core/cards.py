@@ -12,19 +12,23 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONT_DIR = os.path.join(ROOT, "assets", "fonts")
 
-INK = (11, 12, 15)
-PANEL = (20, 22, 27)
-LINE = (38, 41, 49)
-TEXT = (236, 237, 239)
-MUTED = (150, 154, 164)
-LIME = (198, 243, 107)
-GREEN = (52, 199, 120)
-RED = (229, 72, 77)
-GREY = (120, 124, 134)
-CREAM = (247, 244, 236)
-CREAM_EDGE = (214, 208, 194)
-SUIT_RED = (220, 53, 69)
-SUIT_BLACK = (24, 26, 32)
+# Thema "midnight": donkerblauwe tafel, mint accent
+INK = (10, 13, 22)
+BG_TOP = (17, 24, 40)
+BG_BOTTOM = (8, 10, 18)
+PANEL = (20, 27, 44)
+LINE = (40, 50, 74)
+TEXT = (238, 241, 247)
+MUTED = (140, 150, 172)
+MINT = (0, 255, 159)
+LIME = MINT  # oude naam, voor code die LIME nog gebruikt
+GREEN = (46, 204, 128)
+RED = (240, 72, 90)
+GREY = (110, 120, 142)
+FACE = (250, 251, 253)
+FACE_EDGE = (206, 212, 224)
+SUIT_RED = (235, 64, 82)
+SUIT_BLACK = (20, 26, 40)
 
 SS = 4  # op 4x tekenen en verkleinen = zachte randen
 
@@ -83,84 +87,76 @@ def _shadowed(card: Image.Image) -> Image.Image:
     return out
 
 
-@functools.lru_cache(maxsize=128)
-def card_face(rank: str, suit: str, w: int = 150) -> Image.Image:
+def _tint(color, alpha: float, base=FACE):
+    return tuple(round(base[i] + (color[i] - base[i]) * alpha) for i in range(3))
+
+
+@functools.lru_cache(maxsize=160)
+def card_face(rank: str, suit: str, w: int = 84) -> Image.Image:
+    """Minimal kaart: grote rang linksboven, klein symbool eronder, groot symbool als watermerk rechtsonder."""
     h = int(w * 1.4)
     W, H = w * SS, h * SS
-    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    r = W * 0.1
-    d.rounded_rectangle([0, 0, W - 1, H - 1], radius=r, fill=CREAM_EDGE)
-    d.rounded_rectangle([SS * 2, SS * 2, W - 1 - SS * 2, H - 1 - SS * 2], radius=r - SS * 2, fill=CREAM)
+    r = W * 0.12
     color = SUIT_RED if is_red(suit) else SUIT_BLACK
-
-    # hoek linksboven: rang + klein symbool
-    f = font(int(W * (0.2 if rank != "10" else 0.17)))
-    d.text((W * 0.15, H * 0.1), rank, font=f, fill=color, anchor="mm")
-    draw_suit(d, suit, W * 0.15, H * 0.2, W * 0.12, color)
-
-    if rank in ("J", "Q", "K"):  # plaatje: donker vlak met de letter in limoen
-        x0, y0, x1, y1 = W * 0.28, H * 0.2, W * 0.86, H * 0.86
-        d.rounded_rectangle([x0, y0, x1, y1], radius=W * 0.07, fill=INK)
-        d.rounded_rectangle([x0 + SS * 3, y0 + SS * 3, x1 - SS * 3, y1 - SS * 3], radius=W * 0.055, outline=LIME, width=SS * 2)
-        d.text(((x0 + x1) / 2, (y0 + y1) / 2 - H * 0.04), rank, font=font(int(W * 0.36)), fill=LIME, anchor="mm")
-        draw_suit(d, suit, (x0 + x1) / 2, y1 - H * 0.12, W * 0.13, SUIT_RED if is_red(suit) else CREAM)
-    elif rank == "A":
-        draw_suit(d, suit, W * 0.56, H * 0.54, W * 0.5, color)
-    else:
-        draw_suit(d, suit, W * 0.56, H * 0.54, W * 0.36, color)
-
-    # hoek rechtsonder: hetzelfde, op z'n kop
-    corner = Image.new("RGBA", (int(W * 0.3), int(H * 0.28)), (0, 0, 0, 0))
-    cd = ImageDraw.Draw(corner)
-    cd.text((W * 0.15, H * 0.1), rank, font=f, fill=color, anchor="mm")
-    draw_suit(cd, suit, W * 0.15, H * 0.2, W * 0.12, color)
-    if rank not in ("J", "Q", "K"):
-        im.alpha_composite(corner.rotate(180), (W - corner.width, H - corner.height))
+    face = Image.new("RGBA", (W, H), FACE + (255,))
+    d = ImageDraw.Draw(face)
+    draw_suit(d, suit, W * 0.72, H * 0.74, W * 0.86, _tint(color, 0.13))  # watermerk, loopt van de kaart af
+    d.text((W * 0.12, H * 0.035), rank, font=font(int(W * (0.36 if rank != "10" else 0.31))), fill=color, anchor="la")
+    draw_suit(d, suit, W * 0.24, H * 0.43, W * 0.2, color)
+    if rank in ("J", "Q", "K"):  # plaatje: donker labeltje onderaan
+        label = {"J": "JACK", "Q": "QUEEN", "K": "KING"}[rank]
+        f = font(int(W * 0.125))
+        tw = d.textlength(label, font=f)
+        d.rounded_rectangle([W * 0.1, H * 0.8, W * 0.1 + tw + W * 0.14, H * 0.92], radius=H * 0.06, fill=SUIT_BLACK)
+        d.text((W * 0.17, H * 0.86), label, font=f, fill=MINT, anchor="lm")
+    mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W - 1, H - 1], radius=r, fill=255)
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    im.paste(face, (0, 0), mask)
+    ImageDraw.Draw(im).rounded_rectangle([0, 0, W - 1, H - 1], radius=r, outline=FACE_EDGE, width=SS)
     return _shadowed(im.resize((w, h), Image.LANCZOS))
 
 
 @functools.lru_cache(maxsize=8)
-def card_back(w: int = 150) -> Image.Image:
+def card_back(w: int = 84) -> Image.Image:
     h = int(w * 1.4)
     W, H = w * SS, h * SS
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    r = W * 0.1
-    d.rounded_rectangle([0, 0, W - 1, H - 1], radius=r, fill=(46, 50, 58))
-    d.rounded_rectangle([SS * 2, SS * 2, W - 1 - SS * 2, H - 1 - SS * 2], radius=r - SS * 2, fill=INK)
-    # schuine strepen in het midden
-    pattern = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    pd = ImageDraw.Draw(pattern)
-    for x in range(-H, W, SS * 14):
-        pd.line([(x, H), (x + H, 0)], fill=(198, 243, 107, 40), width=SS * 3)
-    mask = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([W * 0.1, H * 0.08, W * 0.9, H * 0.92], radius=W * 0.06, fill=255)
-    im.paste(pattern, (0, 0), Image.composite(pattern.getchannel("A"), Image.new("L", (W, H), 0), mask))
-    d.rounded_rectangle([W * 0.1, H * 0.08, W * 0.9, H * 0.92], radius=W * 0.06, outline=(198, 243, 107, 140), width=SS * 2)
-    cx, cy, rr = W / 2, H / 2, W * 0.2
-    d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=LIME)
-    d.text((cx, cy + SS), "S", font=font(int(W * 0.26)), fill=INK, anchor="mm")
+    r = W * 0.12
+    d.rounded_rectangle([0, 0, W - 1, H - 1], radius=r, fill=(18, 26, 44), outline=(52, 66, 96), width=SS)
+    for n, alpha in enumerate((150, 70, 34)):  # ringen naar binnen
+        inset = W * (0.09 + n * 0.08)
+        d.rounded_rectangle([inset, inset, W - inset, H - inset], radius=max(2, r - inset * 0.6),
+                            outline=(0, 255, 159, alpha), width=SS)
+    cx, cy, rr = W / 2, H / 2, W * 0.17
+    d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=MINT)
+    d.text((cx, cy + SS), "S", font=font(int(W * 0.22)), fill=INK, anchor="mm")
     return _shadowed(im.resize((w, h), Image.LANCZOS))
 
 
-def card(c, w: int = 150) -> Image.Image:
+def card(c, w: int = 84) -> Image.Image:
     """c = (rang, symbool), of None voor een dichte kaart."""
     return card_back(w) if c is None else card_face(c[0], c[1], w)
 
 
 # ---------------- tafel ----------------
-def _table(w: int, h: int) -> Image.Image:
-    im = Image.new("RGBA", (w, h), INK + (255,))
-    d = ImageDraw.Draw(im)
-    for x in range(0, w, 36):
-        d.line([(x, 0), (x, h)], fill=(18, 20, 24))
-    for y in range(0, h, 36):
-        d.line([(0, y), (w, y)], fill=(18, 20, 24))
+@functools.lru_cache(maxsize=8)
+def _table_base(w: int, h: int) -> Image.Image:
+    col = Image.new("RGB", (1, h))
+    for y in range(h):
+        t = y / max(1, h - 1)
+        col.putpixel((0, y), tuple(round(BG_TOP[i] + (BG_BOTTOM[i] - BG_TOP[i]) * t) for i in range(3)))
+    im = col.resize((w, h)).convert("RGBA")
     glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).ellipse([w * 0.2, h * 0.15, w * 0.8, h * 0.85], fill=(198, 243, 107, 26))
-    im.alpha_composite(glow.filter(ImageFilter.GaussianBlur(min(w, h) / 5)))
+    ImageDraw.Draw(glow).ellipse([w * 0.55, -h * 0.5, w * 1.1, h * 0.6], fill=(0, 255, 159, 34))
+    im.alpha_composite(glow.filter(ImageFilter.GaussianBlur(h / 3)))
+    ImageDraw.Draw(im).line([(0, 0), (w, 0)], fill=MINT, width=3)
     return im
+
+
+def _table(w: int, h: int) -> Image.Image:
+    return _table_base(w, h).copy()
 
 
 def _pill(d: ImageDraw.ImageDraw, x: int, y: int, text: str, bg, fg, size: int = 22) -> int:
@@ -190,7 +186,7 @@ def _png(im: Image.Image) -> io.BytesIO:
 
 
 STATE_PILL = {
-    "play": ("IN PLAY", LIME, INK),
+    "play": ("IN PLAY", MINT, INK),
     "win": ("WIN", GREEN, INK),
     "blackjack": ("BLACKJACK", GREEN, INK),
     "push": ("PUSH", GREY, INK),
@@ -199,70 +195,64 @@ STATE_PILL = {
 
 
 def render_blackjack(dealer, player, dealer_val: str, player_val: str, player_name: str, state: str) -> io.BytesIO:
-    """Compacte tafel (760x250): dealer links, speler rechts. dealer/player: (rang, symbool) of None (dicht)."""
-    W, H, CW = 760, 250, 104
+    """Compacte tafel (640x190): dealer links, speler rechts. dealer/player: (rang, symbool) of None (dicht)."""
+    W, H, CW = 640, 190, 78
     im = _table(W, H)
     d = ImageDraw.Draw(im)
     half = W // 2
-    d.line([(half, 24), (half, H - 24)], fill=LINE, width=2)
+    d.line([(half, 20), (half, H - 20)], fill=LINE, width=2)
 
     def side(x: int, title: str, value, cards, value_bg, value_fg):
-        end = _pill(d, x, 16, title, PANEL, MUTED, 16)
-        _pill(d, end + 8, 16, str(value), value_bg, value_fg, 16)
-        _row(im, cards, x - 8, 66, CW, half - 40)
+        end = _pill(d, x, 14, title, PANEL, MUTED, 13)
+        _pill(d, end + 6, 14, str(value), value_bg, value_fg, 13)
+        _row(im, cards, x - 8, 48, CW, half - 30)
 
-    side(24, "DEALER", dealer_val, dealer, LINE, TEXT)
+    side(18, "DEALER", dealer_val, dealer, LINE, TEXT)
     pv = int(player_val) if str(player_val).isdigit() else 0
-    side(half + 24, player_name.upper()[:14], player_val, player, RED if pv > 21 else LIME, TEXT if pv > 21 else INK)
+    side(half + 18, player_name.upper()[:12], player_val, player, RED if pv > 21 else MINT, TEXT if pv > 21 else INK)
     label, bg, fg = STATE_PILL[state]
-    f = font(14)
-    _pill(d, W - 24 - int(d.textlength(label, font=f)) - 28, 19, label, bg, fg, 14)
+    f = font(12)
+    _pill(d, W - 18 - int(d.textlength(label, font=f)) - 28, 15, label, bg, fg, 12)
     return _png(im)
 
 
 def render_highlow(trail, current, bet: int, mult: float, options, state: str, fmt) -> io.BytesIO:
-    """trail: eerdere kaarten (oud -> nieuw), current: huidige kaart of None (draait nog).
+    """Compact (640x190). trail: eerdere kaarten (oud -> nieuw), current: huidige kaart of None (draait nog).
     options: [(label, mult, kans, uitbetaling)] voor hoger/lager."""
-    W, H = 760, 270
+    W, H = 640, 190
     im = _table(W, H)
     d = ImageDraw.Draw(im)
 
-    # eerdere kaarten klein en wat donkerder
-    small = 64
-    for n, c in enumerate(trail[-4:]):
+    small = 46
+    for n, c in enumerate(trail[-4:]):  # eerdere kaarten klein en wat donkerder
         ci = card(c, small).copy()
-        dark = Image.new("RGBA", ci.size, (11, 12, 15, 120))
+        dark = Image.new("RGBA", ci.size, INK + (130,))
         dark.putalpha(ci.getchannel("A").point(lambda v: v * 0.45))
         ci.alpha_composite(dark)
-        im.alpha_composite(ci, (16 + n * 34, 112))
-    cx = 16 + max(0, min(len(trail), 4) - 1) * 34 + (small + 22 if trail else 0)
-    im.alpha_composite(card(current, 140), (max(cx, 30), 14))
+        im.alpha_composite(ci, (12 + n * 26, 86))
+    cx = 12 + max(0, min(len(trail), 4) - 1) * 26 + (small + 16 if trail else 0)
+    im.alpha_composite(card(current, 104), (max(cx, 24), 12))
 
-    # rechts: wat je krijgt per keuze
-    x0 = 390
-    d.text((x0, 38), "CASH OUT NU", font=font(14), fill=MUTED, anchor="ls")
-    d.text((x0, 76), fmt(int(bet * mult)), font=font(34), fill=TEXT, anchor="ls")
-    d.text((W - 24, 76), f"x{mult:.2f}", font=font(24), fill=LIME, anchor="rs")
-    y = 92
+    x0, x1 = 322, W - 18
+    d.text((x0, 30), "CASH OUT NU", font=font(11), fill=MUTED, anchor="ls")
+    d.text((x0, 60), fmt(int(bet * mult)), font=font(27), fill=TEXT, anchor="ls")
+    d.text((x1, 60), f"x{mult:.2f}", font=font(19), fill=MINT, anchor="rs")
+    y = 72
     if state != "play":
         won = state == "won"
-        d.rounded_rectangle([x0, y, W - 24, y + 156], radius=16, fill=PANEL, outline=GREEN if won else RED, width=3)
-        d.text(((x0 + W - 24) / 2, y + 58), "CASHED OUT" if won else "WRONG GUESS", font=font(28), fill=GREEN if won else RED, anchor="mm")
-        d.text(((x0 + W - 24) / 2, y + 104), f"+{fmt(int(bet * mult))}" if won else f"-{fmt(bet)}", font=font(22),
-               fill=TEXT, anchor="mm")
+        d.rounded_rectangle([x0, y, x1, y + 106], radius=14, fill=PANEL, outline=GREEN if won else RED, width=2)
+        d.text(((x0 + x1) / 2, y + 40), "CASHED OUT" if won else "WRONG GUESS", font=font(21), fill=GREEN if won else RED, anchor="mm")
+        d.text(((x0 + x1) / 2, y + 74), f"+{fmt(int(bet * mult))}" if won else f"-{fmt(bet)}", font=font(17), fill=TEXT, anchor="mm")
         return _png(im)
     for label, m, chance, pay in options:
         ok = m > 0
-        d.rounded_rectangle([x0, y, W - 24, y + 74], radius=14, fill=PANEL, outline=LINE, width=2)
         up = label.startswith("H")
-        d.text((x0 + 18, y + 25), label.upper(), font=font(16), fill=TEXT if ok else GREY, anchor="lm")
-        d.text((x0 + 18, y + 53), f"{chance:.0%} kans" if ok else "kan niet", font=font(14, bold=False), fill=MUTED, anchor="lm")
-        d.text((W - 42, y + 27), fmt(pay) if ok else "—", font=font(24), fill=LIME if ok else GREY, anchor="rm")
-        if ok:
-            tx = W - 42 - d.textlength(f"x{m:.2f}", font=font(14, bold=False))
-            d.text((W - 42, y + 54), f"x{m:.2f}", font=font(14, bold=False), fill=MUTED, anchor="rm")
-            ax, ay = tx - 14, y + 54
-            d.polygon([(ax - 7, ay + 5), (ax + 7, ay + 5), (ax, ay - 7)] if up else [(ax - 7, ay - 5), (ax + 7, ay - 5), (ax, ay + 7)],
-                      fill=GREEN if up else RED)
-        y += 84
+        d.rounded_rectangle([x0, y, x1, y + 50], radius=12, fill=PANEL, outline=LINE, width=2)
+        ax, ay = x0 + 20, y + 25
+        d.polygon([(ax - 7, ay + 5), (ax + 7, ay + 5), (ax, ay - 7)] if up else [(ax - 7, ay - 5), (ax + 7, ay - 5), (ax, ay + 7)],
+                  fill=(GREEN if up else RED) if ok else GREY)
+        d.text((x0 + 38, y + 17), label.upper(), font=font(13), fill=TEXT if ok else GREY, anchor="lm")
+        d.text((x0 + 38, y + 35), f"{chance:.0%} kans · x{m:.2f}" if ok else "kan niet", font=font(11, bold=False), fill=MUTED, anchor="lm")
+        d.text((x1 - 14, y + 25), fmt(pay) if ok else "—", font=font(20), fill=MINT if ok else GREY, anchor="rm")
+        y += 56
     return _png(im)
