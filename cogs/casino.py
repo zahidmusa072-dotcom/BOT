@@ -6,12 +6,13 @@ Werkt ook met de game-prefix: wslots all, wbj 10k, whl 5k, wlottery 3.
 import asyncio
 import logging
 import random
+from types import SimpleNamespace
 
 import discord
 from discord.ext import commands, tasks
 
 from core.cards import render_blackjack, render_highlow
-from cogs.games import C_GREEN, C_LIME, C_RED, HOUSE_EDGE, MAX_BET, Stage, TextView, fmt, parse_bet
+from cogs.games import C_GREEN, C_LIME, C_RED, HOUSE_EDGE, MAX_BET, Stage, TextView, change_bet_button, fmt, parse_bet
 from core import config
 from core.guard import ActiveSet, keep_running
 from core.utils import now
@@ -115,7 +116,7 @@ class CasinoView(discord.ui.LayoutView):
 
 
 class SlotsView(CasinoView):
-    def __init__(self, cog, ctx, bet: int, reels: list[str], mult: float):
+    def __init__(self, cog, ctx, bet: int, reels: list[str], mult: float, balance: int | None = None):
         super().__init__(cog, ctx, timeout=60)
         self.bet = bet
         e = self.games.cash_emoji
@@ -130,11 +131,14 @@ class SlotsView(CasinoView):
             result = f"{what}! **x{mult:g}** and you won {self.games.a('cashwin')} **{fmt(won)}**"
         else:
             result = "No match... you lost it all :c"
+        if balance is not None:
+            result += f"\n{self.games.balance_line(balance)}"
         box.add_item(discord.ui.TextDisplay(result))
         box.add_item(discord.ui.ActionRow(
-            self.button("Spin again", emoji="🎰", callback=self.again),
+            self.button("Spin again", discord.ButtonStyle.success, emoji="🎰", callback=self.again),
             self.button(f"Double ({fmt(min(bet * 2, MAX_BET))})", discord.ButtonStyle.primary,
                         emoji=self.games.cash_partial(), disabled=bet >= MAX_BET, callback=self.double),
+            change_bet_button(self.games, ctx, "slots", self),
         ))
         box.add_item(discord.ui.TextDisplay("-# 2 alike x1.25 · " + " · ".join(f"{em(s)} x{p}" for s, _, p in REELS)))
         self.add_item(box)
@@ -159,6 +163,7 @@ class BlackjackView(CasinoView):
         self.player = [self.deck.pop(), self.deck.pop()]
         self.dealer = [self.deck.pop(), self.deck.pop()]
         self.state = "play"  # play | win | blackjack | lose | push
+        self.balance: int | None = None  # saldo na afloop
         self.doubled = False
         if is_blackjack(self.player) or is_blackjack(self.dealer):
             self.settle()
@@ -225,9 +230,14 @@ class BlackjackView(CasinoView):
             f"## Blackjack\n-# {self.ctx.author.display_name} · bet {e} {fmt(self.bet)}{' (doubled)' if self.doubled else ''}"
         ))
         box.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem("attachment://blackjack.png")))
+        if done and self.balance is not None:
+            result += f"\n{self.games.balance_line(self.balance)}"
         box.add_item(discord.ui.TextDisplay(result))
         if done:
-            box.add_item(discord.ui.ActionRow(self.button("Play again", emoji="🃏", callback=self.again)))
+            box.add_item(discord.ui.ActionRow(
+                self.button("Play again", discord.ButtonStyle.success, emoji="🃏", callback=self.again),
+                change_bet_button(self.games, self.ctx, "bj", self),
+            ))
         elif dealing is None:
             can_double = len(self.player) == 2 and self.bet * 2 <= MAX_BET
             box.add_item(discord.ui.ActionRow(
@@ -240,8 +250,8 @@ class BlackjackView(CasinoView):
     async def finish(self, interaction):
         """De ronde is beslist: uitbetalen en de uitslag tonen. De dealer speelt zijn hand kaart voor kaart uit."""
         self.cog.active_bj.discard((self.ctx.guild.id, self.ctx.author.id))
-        if self.payout:  # eerst uitbetalen, dan pas de show
-            await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
+        # eerst uitbetalen, dan pas de show (add_balance geeft het nieuwe saldo terug)
+        self.balance = await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
         stage = Stage(self.ctx, interaction)
         bust = hand_value(self.player) > 21
         if config.GAME_ANIMATIONS and not bust:
@@ -287,9 +297,8 @@ class BlackjackView(CasinoView):
     async def on_timeout(self):
         if self.state == "play":  # niets gedaan: automatisch stand
             self.settle()
+            self.balance = await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
             self.build()
-            if self.payout:
-                await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
             self.cog.active_bj.discard((self.ctx.guild.id, self.ctx.author.id))
             return await self.disable_all(await asyncio.to_thread(self.file))
         await self.disable_all()
@@ -304,6 +313,7 @@ class HighLowView(CasinoView):
         self.streak = 0
         self.state = "play"  # play | lost | won
         self.last: tuple[int, str] | None = None
+        self.balance: int | None = None  # saldo na afloop
         self.trail: list[tuple[int, str]] = []  # alle eerdere kaarten
         self.busy = False
         self.build()
@@ -384,8 +394,13 @@ class HighLowView(CasinoView):
                 f"Paid out {self.games.a('cashwin')} **{fmt(self.payout)}** after {self.streak} right."
                 if self.state == "won" else "Wrong guess. You lost it all... :c"
             )
+            if self.balance is not None:
+                text += f"\n{self.games.balance_line(self.balance)}"
             box.add_item(discord.ui.TextDisplay(text))
-            box.add_item(discord.ui.ActionRow(self.button("Play again", emoji="🔁", callback=self.again)))
+            box.add_item(discord.ui.ActionRow(
+                self.button("Play again", discord.ButtonStyle.success, emoji="🔁", callback=self.again),
+                change_bet_button(self.games, self.ctx, "hl", self),
+            ))
         self.add_item(box)
 
     async def guess(self, interaction, higher: bool):
@@ -403,6 +418,7 @@ class HighLowView(CasinoView):
         else:
             self.state = "lost"
             self.cog.active_hl.discard((self.ctx.guild.id, self.ctx.author.id))
+            self.balance = await self.games.get_balance(self.ctx.guild.id, self.ctx.author.id)
             self.timeout = 60
         stage = Stage(self.ctx, interaction)
         if config.GAME_ANIMATIONS:
@@ -422,9 +438,9 @@ class HighLowView(CasinoView):
         if self.state != "play" or self.streak == 0 or self.busy:
             return await interaction.response.defer()
         self.state = "won"
+        self.balance = await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
         self.build()
         await interaction.response.edit_message(view=self, attachments=[await asyncio.to_thread(self.file)])
-        await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
         self.cog.active_hl.discard((self.ctx.guild.id, self.ctx.author.id))
         self.timeout = 60
 
@@ -435,8 +451,8 @@ class HighLowView(CasinoView):
     async def on_timeout(self):
         if self.state == "play":  # na de tijd uitbetalen wat er staat (x1.00 = inzet terug)
             self.state = "won"
+            self.balance = await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
             self.build()
-            await self.games.add_balance(self.ctx.guild.id, self.ctx.author.id, self.payout)
             self.cog.active_hl.discard((self.ctx.guild.id, self.ctx.author.id))
             return await self.disable_all(await asyncio.to_thread(self.file))
         await self.disable_all()
@@ -456,6 +472,71 @@ CREATE TABLE IF NOT EXISTS lottery_tickets (
     PRIMARY KEY (guild_id, user_id)
 );
 """
+
+
+class LotteryView(discord.ui.LayoutView):
+    """De pot, de grootste kopers en knoppen waarmee iedereen tickets voor zichzelf koopt."""
+
+    def __init__(self, cog: "Casino", info, rows, note: str | None = None):
+        super().__init__(timeout=600)
+        self.cog = cog
+        self.message: discord.Message | None = None
+        e = cog.games.cash_emoji
+        total = sum(r["tickets"] for r in rows)
+        box = discord.ui.Container(accent_colour=C_LIME)
+        box.add_item(discord.ui.TextDisplay(
+            "## 🎟️ Lottery\n-# One ticket wins the whole pot every 24 hours. More tickets = more chance."
+        ))
+        box.add_item(discord.ui.Separator())
+        if info and total:
+            top = sorted(rows, key=lambda r: r["tickets"], reverse=True)[:5]
+            box.add_item(discord.ui.TextDisplay(
+                f"Pot {e} **{fmt(total * LOTTERY_TICKET)}** · {total} tickets · draw <t:{info['ends_at']}:R>\n"
+                + "\n".join(f"`{r['tickets'] / total * 100:5.1f}%` <@{r['user_id']}> · {r['tickets']} tickets" for r in top)
+            ))
+        else:
+            box.add_item(discord.ui.TextDisplay("No lottery running. Buy the first ticket to start one!"))
+        if note:
+            box.add_item(discord.ui.TextDisplay(note))
+        buttons = []
+        for count in (1, 5, 25):
+            b = discord.ui.Button(label=f"Buy {count} ({fmt(count * LOTTERY_TICKET)})", emoji="🎟️",
+                                  style=discord.ButtonStyle.success if count == 1 else discord.ButtonStyle.primary)
+            b.callback = self.buy(count)
+            buttons.append(b)
+        box.add_item(discord.ui.ActionRow(*buttons))
+        box.add_item(discord.ui.TextDisplay(
+            f"-# {fmt(LOTTERY_TICKET)} cash per ticket · max {LOTTERY_MAX_TICKETS} per player · anyone can buy with the buttons"
+        ))
+        self.add_item(box)
+
+    def buy(self, count: int):
+        async def run(interaction: discord.Interaction):
+            # de knoppen zijn voor iedereen: elke klikker koopt voor zichzelf
+            who = SimpleNamespace(guild=interaction.guild, author=interaction.user, channel=interaction.channel,
+                                  clean_prefix=config.DEFAULT_PREFIX)
+            async with self.cog.draw_lock:
+                bought, problem = await self.cog.buy_tickets(who, count, interaction)
+            if problem:
+                if problem != "charged":
+                    await interaction.response.send_message(self.cog.games.line(problem), ephemeral=True)
+                return
+            note = f"**{interaction.user.display_name}** bought **{bought}** ticket{'s' if bought != 1 else ''}."
+            view = await self.cog.lottery_view(interaction.guild, note)
+            view.message = interaction.message
+            self.stop()
+            await interaction.response.edit_message(view=view, allowed_mentions=discord.AllowedMentions.none())
+        return run
+
+    async def on_timeout(self):
+        for item in self.walk_children():
+            if isinstance(item, discord.ui.Button):
+                item.disabled = True
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
 
 
 class Casino(commands.Cog):
@@ -506,7 +587,9 @@ class Casino(commands.Cog):
         reels = spin_reels()
         mult = slots_payout(reels)
         if mult:  # eerst uitbetalen, dan pas de show: zo raakt niemand geld kwijt als er iets misgaat
-            await self.games.add_balance(ctx.guild.id, ctx.author.id, int(bet * mult))
+            balance = await self.games.add_balance(ctx.guild.id, ctx.author.id, int(bet * mult))
+        else:
+            balance = await self.games.get_balance(ctx.guild.id, ctx.author.id)
         stage = Stage(ctx, interaction)
         if config.GAME_ANIMATIONS:
             # alle rollen draaien, daarna stoppen ze één voor één van links naar rechts
@@ -516,14 +599,16 @@ class Casino(commands.Cog):
                 shown = [g.a(r) for r in reels[:stopped]] + [spin] * (3 - stopped)
                 await stage.show(TextView(f"{head}\n# ┃ {' ┃ '.join(shown)} ┃\nSpinning..."))
                 await stage.wait(REEL_SECONDS)
-        await stage.show(SlotsView(self, ctx, bet, reels, mult))
+        await stage.show(SlotsView(self, ctx, bet, reels, mult, balance))
 
     @commands.command(name="slots", aliases=["slot"])
     @commands.cooldown(1, 1, commands.BucketType.user)
-    async def slots(self, ctx, amount: str):
+    async def slots(self, ctx, amount: str = None):
         """Draai de slots. Voorbeeld: slots 10k of slots all
 
         Twee gelijke x1.25, drie gelijke: kers x4, citroen x6, druif x10, bel x20, diamant x50, zeven x100."""
+        if amount is None:  # geen bedrag: knoppen om te kiezen
+            return await self.games.open_bet(ctx, "slots")
         bet = await self.read_bet(ctx, amount)
         if bet is not None:
             await self.play_slots(ctx, bet)
@@ -539,15 +624,18 @@ class Casino(commands.Cog):
         view = BlackjackView(self, ctx, bet)
         if view.state == "play":
             self.active_bj.add(key)
+        else:  # meteen blackjack of push: eerst uitbetalen, zodat het saldo in het bericht klopt
+            view.balance = await self.games.add_balance(ctx.guild.id, ctx.author.id, view.payout)
+            view.build()
         await self.show(ctx, view, interaction)
-        if view.state != "play" and view.payout:  # meteen blackjack of push
-            await self.games.add_balance(ctx.guild.id, ctx.author.id, view.payout)
 
     @commands.command(name="blackjack", aliases=["bj", "21"])
-    async def blackjack(self, ctx, amount: str):
+    async def blackjack(self, ctx, amount: str = None):
         """Speel blackjack tegen de dealer. Voorbeeld: bj 10k
 
         Hit, Stand of Double. Blackjack betaalt 3:2, de dealer staat op 17."""
+        if amount is None:  # geen bedrag: knoppen om te kiezen
+            return await self.games.open_bet(ctx, "bj")
         bet = await self.read_bet(ctx, amount)
         if bet is not None:
             await self.start_blackjack(ctx, bet)
@@ -564,10 +652,12 @@ class Casino(commands.Cog):
         await self.show(ctx, HighLowView(self, ctx, bet), interaction)
 
     @commands.command(name="highlow", aliases=["hl", "hilo"])
-    async def highlow(self, ctx, amount: str):
+    async def highlow(self, ctx, amount: str = None):
         """Raad of de volgende kaart hoger of lager is. Voorbeeld: hl 10k
 
         Elke goede gok verhoogt je multiplier. Cash op tijd uit; een foute gok kost je inzet."""
+        if amount is None:  # geen bedrag: knoppen om te kiezen
+            return await self.games.open_bet(ctx, "hl")
         bet = await self.read_bet(ctx, amount)
         if bet is not None:
             await self.start_highlow(ctx, bet)
@@ -582,52 +672,48 @@ class Casino(commands.Cog):
     async def lottery(self, ctx, tickets: str = None):
         """Koop lottery tickets (1,000 per stuk) of bekijk de pot. Voorbeeld: lottery 5
 
-        Elke 24 uur wint één ticket de hele pot. Meer tickets = meer kans."""
-        e = self.games.cash_emoji
+        Elke 24 uur wint één ticket de hele pot. Meer tickets = meer kans. Kopen kan ook met de knoppen."""
         name = ctx.author.display_name
-        info, rows = await self.lottery_state(ctx.guild.id)
-        mine = next((r["tickets"] for r in rows if r["user_id"] == ctx.author.id), 0)
+        note = None
         if tickets:
             if tickets.lower() in ("all", "max"):
-                count = LOTTERY_MAX_TICKETS - mine
-            elif tickets.isdigit():
+                count = LOTTERY_MAX_TICKETS
+            elif tickets.isdigit() and int(tickets) > 0:
                 count = int(tickets)
             else:
                 return await self.games.say(ctx, f"**{name}**, how many tickets? Try `lottery 5`.")
-            count = min(count, LOTTERY_MAX_TICKETS - mine)
-            if count <= 0:
-                return await self.games.say(ctx, f"**{name}**, you already have the max of **{LOTTERY_MAX_TICKETS}** tickets this round.")
-            if not await self.games.charge(ctx, count * LOTTERY_TICKET):
-                return
-            if not info:
-                await self.bot.db.execute(
-                    "INSERT INTO lottery (guild_id, ends_at, channel_id) VALUES (?, ?, ?)",
-                    ctx.guild.id, now() + LOTTERY_DURATION, ctx.channel.id,
-                )
+            bought, problem = await self.buy_tickets(ctx, count)
+            if problem:
+                return await self.games.say(ctx, problem) if problem != "charged" else None
+            note = f"**{name}** bought **{bought}** ticket{'s' if bought != 1 else ''}."
+        view = await self.lottery_view(ctx.guild, note)
+        view.message = await ctx.send(view=view, allowed_mentions=discord.AllowedMentions.none())
+
+    async def buy_tickets(self, ctx, count: int, interaction=None) -> tuple[int, str | None]:
+        """Koopt tickets voor ctx.author. Geeft (aantal, probleem); probleem 'charged' = melding is al gestuurd."""
+        _, rows = await self.lottery_state(ctx.guild.id)
+        mine = next((r["tickets"] for r in rows if r["user_id"] == ctx.author.id), 0)
+        count = min(count, LOTTERY_MAX_TICKETS - mine)
+        if count <= 0:
+            return 0, f"**{ctx.author.display_name}**, you already have the max of **{LOTTERY_MAX_TICKETS}** tickets this round."
+        if not await self.games.charge(ctx, count * LOTTERY_TICKET, interaction):
+            return 0, "charged"
+        info, _ = await self.lottery_state(ctx.guild.id)
+        if not info:
             await self.bot.db.execute(
-                "INSERT INTO lottery_tickets (guild_id, user_id, tickets) VALUES (?, ?, ?) "
-                "ON CONFLICT(guild_id, user_id) DO UPDATE SET tickets = tickets + excluded.tickets",
-                ctx.guild.id, ctx.author.id, count,
+                "INSERT INTO lottery (guild_id, ends_at, channel_id) VALUES (?, ?, ?)",
+                ctx.guild.id, now() + LOTTERY_DURATION, ctx.channel.id,
             )
-            info, rows = await self.lottery_state(ctx.guild.id)
-            mine += count
-        total = sum(r["tickets"] for r in rows)
-        pot = total * LOTTERY_TICKET
-        box = discord.ui.Container(accent_colour=C_LIME)
-        box.add_item(discord.ui.TextDisplay("## Lottery"))
-        if info:
-            chance = f"{mine / total * 100:.1f}%" if total else "0%"
-            box.add_item(discord.ui.TextDisplay(
-                f"Pot {e} **{fmt(pot)}** · {total} tickets from {len(rows)} player{'s' if len(rows) != 1 else ''}\n"
-                f"Draw <t:{info['ends_at']}:R>\n"
-                f"You have **{mine}** tickets · chance **{chance}**"
-            ))
-        else:
-            box.add_item(discord.ui.TextDisplay("No lottery running. Buy the first ticket to start one!"))
-        box.add_item(discord.ui.TextDisplay(f"-# {fmt(LOTTERY_TICKET)} cash per ticket · max {LOTTERY_MAX_TICKETS} per player · winner takes the pot"))
-        view = discord.ui.LayoutView(timeout=None)
-        view.add_item(box)
-        await ctx.send(view=view)
+        await self.bot.db.execute(
+            "INSERT INTO lottery_tickets (guild_id, user_id, tickets) VALUES (?, ?, ?) "
+            "ON CONFLICT(guild_id, user_id) DO UPDATE SET tickets = tickets + excluded.tickets",
+            ctx.guild.id, ctx.author.id, count,
+        )
+        return count, None
+
+    async def lottery_view(self, guild, note: str | None = None) -> "LotteryView":
+        info, rows = await self.lottery_state(guild.id)
+        return LotteryView(self, info, rows, note)
 
     @tasks.loop(seconds=60)
     @keep_running
